@@ -340,11 +340,18 @@ void main() {
     float facade = hash21(vec2(face, seed * 107.0));
     float tenant = floor(cell.y / (1.0 + floor(3.0 * r1)));
     float zone = floor(cell.x / zoneBays);
+    // Each lease spans a few bays and a small, irregular stack of floors.
+    // Narrower suites keep occupied offices from reading as vertical stripes.
+    float leaseAcross = max(2.0, zoneBays * 0.42);
+    float leaseColumn = floor(cell.x / leaseAcross);
     float core = hash21(vec2(zone, facade * 29.0));
     // Most buildings have only a modest share of occupied rooms. Keep that
     // decision stable per building so a few busy blocks stand out naturally.
     float buildingActivity = smoothstep(0.12, 0.88, hash11(seed * 67.3 + 8.1));
     float activityScale = mix(0.56, 1.0, buildingActivity);
+    // Tall offices keep a building-wide level of activity, so occupied
+    // floors resolve as coherent towers when their individual windows merge.
+    activityScale = mix(activityScale, mix(0.78, 1.22, buildingActivity), officeFacade);
     activityScale = mix(activityScale, 1.0, smoothstep(0.12, 0.55, centre));
     float glazing = mix(1.0, smoothstep(0.05, 0.24, core), ribbon * tall);
     float coreAcross = fw.x / mix(1.0, zoneBays, ribbon);
@@ -353,15 +360,20 @@ void main() {
     float street = 1.0 - smoothstep(3.5, 6.0, h);
     float lobby = street * (0.12 + 0.75 * spill) * (0.25 + 0.75 * ribbon);
     float toMid = smoothstep(0.55, 1.45, m);
-    float across = smoothstep(0.48, 1.7, fw.x / mix(1.0, zoneBays, ribbon));
+    float across = smoothstep(0.48, 1.7, fw.x / mix(1.0, leaseAcross, ribbon));
     float distant = max(vertical, across);
-    const float lampGain = 1.25;
-    float mean = mix(activity * 0.17, (0.08 + 0.27 * r3) * 0.53, ribbon);
+    const float lampGain = 1.42;
+    float mean = mix(activity * 0.17, (0.08 + 0.27 * r3) * 0.61, ribbon);
     // Apply the same occupancy and lamp gain when floors merge at distance.
     mean *= activityScale * lampGain;
-    // Below one pixel a house is either a bright pinprick or an unlit roof.
-    // Keep its identity as the camera moves and preserve mean district brightness.
-    float house = step(0.76, hash11(seed * 3.7 + 1.9)) / 0.24;
+    // Keep individual roofs visible at middle distance while local stations
+    // and well-lit streets lift the surrounding block average.
+    float districtActivity = smoothstep(0.05, 0.34, centre);
+    float roadActivity = smoothstep(0.36, 0.9, spill);
+    mean *= 1.0 + 0.48 * districtActivity + 0.14 * roadActivity;
+    // A positive floor softens the old bright-or-black house lottery while
+    // retaining a stable, slightly varied level for each building.
+    float house = 0.35 + 1.30 * hash11(seed * 3.7 + 1.9);
     mean *= mix(house, 1.0, smoothstep(12.0, 38.0, height));
     // Retain variation between suites when a pixel spans several storeys.
     // The remaining contrast fades with the projected size of each suite.
@@ -374,7 +386,7 @@ void main() {
     if (vertical < 1.0) {
       float work = hash21(vec2(tenant, seed * 123.0));
       float floorRnd = hash21(vec2(cell.y, seed * 73.0));
-      float suite = hash21(vec2(zone + facade, cell.y + 51.0 * seed));
+      float suite = hash21(vec2(leaseColumn + facade * 1.7, tenant + 51.0 * seed));
       float room = hash21(cell + vec2(facade * 71.0, seed * 37.0));
       float blind = hash21(cell * 1.71 + seed * 13.0);
       float office = smoothstep(0.24, 0.69, work * 0.55 + floorRnd * 0.25 + r3 * 0.34);
@@ -383,12 +395,14 @@ void main() {
       open = mix(open, 0.05 + 0.78 * grouped, deepBayStyle * officeFacade);
       open = max(lobby, open * activityScale);
       open = mix(open, 0.84, centre * 0.52 * ribbon);
-      float occupied = mix(step(room, open), step(suite, open), ribbon);
+      float groupedSuite = step(suite, open);
+      float occupied = mix(step(room, open), mix(groupedSuite, step(room, open), 0.18), ribbon);
       // A bright strip of ceiling above a dimmer interior. Partly lowered
       // blinds shade individual panes independently of the light switch.
-      float ceiling = smoothstep(hi.y - 0.23, hi.y, f.y);
+      float ceilingBank = step(0.72, hash21(vec2(tenant + seed * 9.1, leaseColumn + facade * 3.0)));
+      float ceiling = smoothstep(hi.y - 0.23, hi.y, f.y) * mix(0.28, 1.15, ceilingBank);
       float shade = smoothstep(blind - 0.12, blind + 0.12, f.y);
-      float interior = mix(0.52 + 1.24 * ceiling, 0.76, smoothstep(0.1, 0.5, fw.y));
+      float interior = mix(0.58 + 0.96 * ceiling, 0.76, smoothstep(0.1, 0.5, fw.y));
       interior *= mix(1.0 - shade * 0.64, 0.66, toMid);
       float power = mix(0.10 + 0.85 * blind * blind, 0.14 + 0.74 * work * work, ribbon);
       light = mix(occupied, open, across) * power * lampGain * interior;
@@ -424,6 +438,28 @@ void main() {
     float strip = (1.0 - smoothstep(0.0, width, crown)) * min(1.0, 0.55 / width);
     emissive += mix(vec3(0.48, 0.65, 1.0), vec3(1.0, 0.66, 0.27), r2)
       * strip * tall * wall * step(0.75, hash11(seed * 47.3)) * 1.45;
+
+    // Tall storefront and office lobby panes form larger, quieter light banks.
+    // Their stable spacing and filtered edges vary with the frontage lights.
+    if ((isCommercial > 0.5 || isOffice > 0.5) && h < 16.0) {
+      float frontage = smoothstep(0.04, 0.42, spill + 0.72 * centre);
+      float bankSpacing = 26.0 + 10.0 * hash11(seed * 29.1 + face * 3.7);
+      float bankCoord = u / bankSpacing;
+      float bankCell = floor(bankCoord);
+      float bankPos = fract(bankCoord);
+      float bankHalf = mix(0.28, 0.43, hash21(vec2(bankCell + face * 13.0, seed * 17.0)));
+      float bankAA = max(fw.x * bay / bankSpacing, 0.008);
+      float bankShape = 1.0 - smoothstep(bankHalf - bankAA, bankHalf + bankAA, abs(bankPos - 0.5));
+      float bankLevel = floor(h / 8.0);
+      float bankPick = hash21(vec2(bankCell + face * 7.0, bankLevel + seed * 31.0));
+      float bankChance = mix(0.08, 0.78, frontage);
+      float lobbyBank = mix(bankShape * step(1.0 - bankChance, bankPick),
+        0.71 * bankChance, smoothstep(0.45, 1.0, max(bankAA, fw.y * floorH / 8.0)))
+        * smoothstep(1.2, 2.8, h) * (1.0 - smoothstep(11.0, 15.0, h));
+      vec3 lobbyColor = mix(vec3(1.0, 0.72, 0.44), vec3(0.70, 0.83, 1.0),
+        clamp(0.16 + 0.34 * centre + 0.10 * r2, 0.0, 0.52));
+      emissive += lobbyColor * glass * wall * roof * lobbyBank * (0.22 + 0.78 * frontage);
+    }
 
     // Flats open onto an access gallery on one side: a lamp by every front door.
     float quadrant = floor(face * 0.25 + 0.5);
@@ -527,49 +563,72 @@ void main() {
   }
   vec3 reflection = vec3(0.0);
   if (kind > 11.5) {
-    // Along and across Rainbow Bridge in metres. The PLATEAU pylons
-    // straddle the midpoint, with a catenary dropping to 68 m between them.
-    vec2 offset = vPos.xz - vec2(1009.0,3930.0);
-    float span = dot(offset,vec2(0.9325,0.3612));
-    float crossSpan = dot(offset,vec2(-0.3612,0.9325));
+    // Local axes through the centres of the two PLATEAU tower caps, 570 m apart.
+    const vec2 axis = vec2(0.9317, 0.3633);
+    const vec2 lateral = vec2(-axis.y, axis.x);
+    vec2 offset = vPos.xz - vec2(1010.9, 3931.0);
+    float span = dot(offset, axis);
+    float crossSpan = dot(offset, lateral);
     float run = abs(span);
     float width = abs(crossSpan);
-    float toPier = abs(run - 284.0);
-    float pier = (1.0 - smoothstep(4.0, 9.0, toPier)) * (1.0 - smoothstep(19.0, 25.0, width));
+    float toPier = abs(run - 285.0);
+    float pier = (1.0 - smoothstep(3.2, 5.4, toPier)) * (1.0 - smoothstep(18.8, 20.0, width));
     float cycle = mod(uTime + 18.0, 58.0);
-    // Two banks of luminaires, on the footing and just above the roadway.
-    // The inside faces receive much less light, particularly under the deck.
-    float face = dot(n.xz, vec2(-0.3612, 0.9325)) * sign(crossSpan);
-    float outward = 0.55 + 0.38 * face + 0.15 * abs(face);
-    float leg = smoothstep(7.5, 12.0, width);
-    float low = exp(-max(h - 3.0, 0.0) / 24.0) * (1.0 - smoothstep(36.0, 45.0, h));
-    float high = smoothstep(53.0, 60.0, h) * exp(-max(h - 60.0, 0.0) / 61.0);
-    float flood = pier * outward * (0.35 + 0.65 * wall)
-      * (leg * (0.37 * low + 0.28 * high) + 0.062 * smoothstep(117.0, 125.0, h));
-    // Keep the cable lamps distinct from the vertical hangers and tower faces.
-    float cableY = 67.8 + 55.0 * pow(min(run / 284.0, 1.0), 2.0);
-    // The shorter west backstay drops more steeply to its anchorage.
-    float backstay = smoothstep(290.0, 298.0, run) * (1.0 - smoothstep(374.0, 390.0, run));
-    if (run > 284.0) cableY = 124.0 - (run - 284.0) * (span < 0.0 ? 0.68 : 0.62);
+
+    // Floodlights aim up the two shafts from the footings and the upper deck.
+    // The chamfers catch both banks, while the inside faces stay in shadow.
+    float face = dot(n.xz, lateral) * sign(crossSpan);
+    float outward = 0.30 + 0.79 * max(face, 0.0) + 0.56 * abs(dot(n.xz, axis));
+    float leg = smoothstep(10.8, 12.8, width);
+    float low = exp(-max(h - 3.0, 0.0) / 36.0) * (1.0 - smoothstep(37.0, 47.0, h));
+    float high = smoothstep(54.0, 60.0, h) * exp(-max(h - 60.0, 0.0) / 83.0);
+    float crown = smoothstep(116.5, 123.0, h);
+    float flood = pier * (0.24 + 0.76 * wall) * outward
+      * (leg * (1.03 * low + 0.97 * high) + crown * (0.46 - 0.30 * leg));
+
+    // A row of fixtures at the foot of each shaft spills onto the concrete apron.
+    float apron = (1.0 - smoothstep(2.6, 3.4, h)) * max(n.y, 0.0);
+    vec2 foot = vec2(toPier, width - 15.4);
+    flood += apron * 0.67 * exp(-dot(foot, foot) / 26.0);
+
+    // Only the main cable and backstays carry lamps. Filter the repeated bulbs
+    // along the cable, preserving their energy when several fit in one pixel.
+    float cableY = 67.8 + 55.5 * pow(min(run / 285.0, 1.0), 2.0);
+    float backstay = smoothstep(289.0, 296.0, run) * (1.0 - smoothstep(374.0, 390.0, run));
+    if (run > 285.0) cableY = 124.0 - (run - 285.0) * (span < 0.0 ? 0.68 : 0.62);
     float bulb = abs(fract(span / 10.5 + 0.5) - 0.5) * 10.5;
     float cable = smoothstep(10.0, 12.0, width) * (1.0 - smoothstep(15.0, 17.0, width))
       * (1.0 - smoothstep(0.65, 1.65 + 2.8 * backstay, abs(h - cableY)))
       * (1.0 - smoothstep(274.0, 281.0, run) + 0.78 * backstay);
-    float lamp = cable * (0.04 + 1.32 * exp(-1.45 * bulb * bulb));
+    vec2 cableAxis = roofRotation * axis;
+    float pixel = abs(dot(roofDx, cableAxis)) + abs(dot(roofDy, cableAxis));
+    float variance = 0.55 + pixel * pixel / 6.0;
+    float spot = exp(-bulb * bulb / variance) * sqrt(0.55 / variance);
+    float lamp = cable * (0.048 + 2.18 * mix(spot, 0.125, smoothstep(4.0, 10.5, pixel)));
     albedo = mix(vec3(0.70, 0.72, 0.74), vec3(0.20, 0.20, 0.21), step(0.7, n.y));
     // Light falls away behind the fascia and between the deck cross-members.
     float crossing = (1.0 - smoothstep(385.0, 430.0, run)) * (1.0 - smoothstep(17.0, 23.0, width));
     float loop = 1.0 - smoothstep(150.0, 205.0, length(vPos.xz - vec2(389.0,3850.0)));
     float panel = abs(fract(span / 12.0) - 0.5);
     float brace = abs(panel - abs(h - 48.0) * 0.075);
-    float lattice = 0.24 + 0.76 * smoothstep(0.02, 0.07, brace);
+    // Cross-bracing catches the deck lights against the recessed truss.
+    // Average the diagonal members as the projected panels shrink.
+    float aa = max(0.006, 0.5 * (pixel / 12.0 + fw.y * floorH * 0.075));
+    float lattice = 1.0 - smoothstep(0.025 - aa, 0.025 + aa, brace);
+    lattice = mix(lattice, 0.10, smoothstep(0.035, 0.19, aa));
     float soffit = smoothstep(37.0, 46.0, h) * (1.0 - smoothstep(51.0, 56.0, h));
     float spillLight = 0.48 + 0.52 * pow(abs(cos(span * 0.083)), 2.0);
     vec3 girder = vec3(0.72,0.82,1.0) * 0.033 * wall;
     float approach = (1.0 - smoothstep(395.0, 480.0, run)) * (1.0 - smoothstep(24.0, 48.0, width));
     girder *= 1.0 - 0.78 * max(approach, loop);
     girder += vec3(0.023,0.018,0.014) * wall * approach * (1.0 - smoothstep(3.0, 26.0, h)) * wash;
-    girder += vec3(0.94, 0.85, 0.64) * crossing * soffit * wall * lattice * spillLight * 0.075;
+    float deck = crossing * soffit * wall;
+    girder += vec3(0.77, 0.87, 1.0) * deck * (0.014 + 0.12 * lattice) * spillLight;
+    girder += vec3(1.0, 0.82, 0.54) * deck * exp(-toPier / 24.0) * 0.074;
+    // Keep the solid anchorage below the deck darker than the open span.
+    float anchor = smoothstep(346.0, 374.0, run) * (1.0 - smoothstep(401.0, 423.0, run))
+      * (1.0 - smoothstep(20.0, 25.0, width)) * (1.0 - smoothstep(32.0, 42.0, h));
+    girder *= 1.0 - 0.76 * anchor;
     girder += vec3(1.0, 0.58, 0.29) * loop * wall * (0.009 + 0.022 * wash) * smoothstep(8.0, 26.0, h);
     emissive = (girder + bridgeFlood(h,cycle) * flood + cableLight(span,cycle) * lamp) * uLights;
   } else if (kind > 10.5) {
@@ -584,6 +643,17 @@ void main() {
       float skyFill = (0.32 + 0.68 * side) * (0.42 + wash) * (0.34 + 0.66 * tall);
       vec3 reflected = vec3(0.37, 0.52, 1.0) * (0.007 + 0.083 * albedo);
       emissive += reflected * skyFill * wall * (1.0 - glass * 0.65);
+      if (!cityHall && kind < 9.5) {
+        // A faint urban bounce reaches blank facades and roof surfaces. Road
+        // proximity and the local light map make brighter districts stand out.
+        float roofSurface = smoothstep(0.48, 0.82, n.y);
+        float cityBounce = (0.16 + 0.84 * wash) * (0.04 + 0.42 * spill + 1.2 * centre);
+        vec3 bounceColor = mix(vec3(0.34, 0.43, 0.62), district / max(0.001, centre),
+          smoothstep(0.08, 0.38, centre));
+        float upperWall = wall * mix(0.38, 1.0, smoothstep(8.0, 62.0, h));
+        emissive += bounceColor * (0.012 + 0.052 * albedo) * cityBounce
+          * (upperWall * (1.0 - glass * 0.72) + roofSurface * 0.85);
+      }
       if (cityHall) {
         // The two observation towers rise from a mostly dark office block.
         // The streamed model includes rooftop equipment above the 243 m cornice.
@@ -597,8 +667,30 @@ void main() {
     if (glass > 0.0) {
       float fresnel = 0.06 + 0.94 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
       vec3 refl = reflect(-view, n);
-      reflection = skyGradient(vec3(refl.x, abs(refl.y), refl.z)) * fresnel * glass
+      vec3 sky = skyGradient(vec3(refl.x, abs(refl.y), refl.z));
+      reflection = sky * fresnel * glass
         + uKeyColor * pow(max(dot(refl, uKeyDir), 0.0), 160.0) * glass * 2.5;
+      // Follow the reflected ray to the street plane. A longer path spreads
+      // the reflected light over more of the map on less polished glazing.
+      if (uLights > 0.0 && !cityHall && kind < 9.5 && ribbon > 0.0 && vDist < 2600.0
+        && refl.y < -0.06 && h > 0.0) {
+        float path = h / -refl.y;
+        vec2 hit = vPos.xz + refl.xz * path;
+        vec2 uv = (hit - uStreetBounds.xy) / (uStreetBounds.zw - uStreetBounds.xy);
+        vec2 edge = min(uv, 1.0 - uv);
+        float edgeFade = smoothstep(0.0, 0.005, min(edge.x, edge.y));
+        float lod = clamp(log2(1.0 + path * (0.002 + 0.003 * r2)), 0.4, 3.8);
+        vec3 lights = textureLod(uStreetMap, uv, lod).rgb;
+        // District colour tints the street image. A whole bright district
+        // should not appear as a solid luminous panel in the glass.
+        float road = smoothstep(0.08, 0.85, lights.r);
+        vec3 streetImage = vec3(0.48, 0.67, 1.0) * (0.018 + 0.46 * road)
+          + districtLight(lights) * (0.08 + 0.28 * road);
+        float polish = (0.32 + 0.68 * r1) * (0.52 + 0.48 * wash);
+        float weight = smoothstep(0.06, 0.38, -refl.y) * (1.0 - smoothstep(900.0, 2600.0, vDist));
+        reflection += (streetImage * polish - sky) * min(fresnel, 0.32)
+          * (glass * weight * edgeFade * uLights);
+      }
     }
   }
 
@@ -720,10 +812,10 @@ interface LoadedTile {
 }
 
 /** Per-feature attributes, read the same way from either tile generation. */
-interface FeatureSource {
-  gmlId(id: number): string | undefined;
-  usage(id: number): string | undefined;
-}
+type FeatureSource = (id: number) => {
+  gmlId: string | undefined;
+  usage: string | undefined;
+};
 
 type FeatureIdAttribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
 
@@ -738,7 +830,7 @@ interface FeatureStats {
   seed: number;
   kind: number;
   /** West, east, north and south vertices on the feature's highest four metres. */
-  extremes: ([number, number, number] | undefined)[];
+  extremes?: ([number, number, number] | undefined)[];
 }
 
 interface MeshFeatureData {
@@ -756,19 +848,19 @@ const CITY_HALL_GML_ID = 'bldg_94caaf2f-dec2-41a7-8b0f-06ecd0fac6c7';
 function batchTableSource(table: BatchTableLike): FeatureSource {
   const ids = table.getData('gml_id', table.count) as string[] | null;
   const usages = table.getData('bldg:usage', table.count) as (string | null)[] | null;
-  return {
-    gmlId: (id) => ids?.[id],
-    usage: (id) => usages?.[id] ?? undefined,
-  };
+  return (id) => ({ gmlId: ids?.[id], usage: usages?.[id] ?? undefined });
 }
 
-/** 3D Tiles 1.1: an EXT_structural_metadata property table on the mesh. */
+/** 3D Tiles 1.1: decoding a property table row reads all its columns at once. */
 function structuralSource(metadata: StructuralMetadataLike): FeatureSource {
-  const read = (id: number, key: string): string | undefined => {
-    const value = metadata.getPropertyTableData(0, id)[key];
-    return typeof value === 'string' ? value : undefined;
+  return (id) => {
+    const row = metadata.getPropertyTableData(0, id);
+    const usage = row['bldg:usage'];
+    return {
+      gmlId: typeof row.gml_id === 'string' ? row.gml_id : undefined,
+      usage: typeof usage === 'string' ? usage : undefined,
+    };
   };
-  return { gmlId: (id) => read(id, 'gml_id'), usage: (id) => read(id, 'bldg:usage') };
 }
 
 export class City {
@@ -853,6 +945,10 @@ export class City {
     cache.maxSize = 60000;
     cache.minBytesSize = 1.6 * 2 ** 30;
     cache.maxBytesSize = 2.4 * 2 ** 30;
+
+    // With no root yet, update only starts the tileset.json request. Overlap
+    // these requests with GPU setup; keep geometry traversal staggered below.
+    for (const tiles of this.tilesets) tiles.update();
   }
 
   /**
@@ -977,7 +1073,8 @@ export class City {
         const id = batchId ? batchId.getX(i) : 0;
         let stats = data.statsById[id];
         if (!stats) {
-          const gmlId = batchId ? source?.gmlId(id) : undefined;
+          const row = source?.(id);
+          const gmlId = batchId ? row?.gmlId : undefined;
           const key = gmlId ? `gml:${gmlId}` : `mesh:${meshes.length - 1}:${id}`;
           stats = features.get(key);
           if (!stats) {
@@ -988,10 +1085,9 @@ export class City {
               sumZ: 0,
               count: 0,
               gmlId,
-              usage: source?.usage(id),
+              usage: row?.usage,
               seed: 0,
               kind: KIND_OTHER,
-              extremes: [undefined, undefined, undefined, undefined],
             };
             features.set(key, stats);
           }
@@ -1029,8 +1125,15 @@ export class City {
       }
     }
 
+    // Three uploads every geometry attribute, even those absent from the shader.
+    // Keep UVs throughout a textured tile in case meshes share a geometry.
+    const hasPhotos = meshes.some(({ mesh }) => (mesh.material as THREE.MeshStandardMaterial).map);
     for (const data of meshes) {
-      this.decorate(data.mesh.geometry, data, bridge);
+      const geometry = data.mesh.geometry;
+      this.decorate(geometry, data, bridge);
+      geometry.deleteAttribute('_batchid');
+      geometry.deleteAttribute('_feature_id_0');
+      if (!hasPhotos) geometry.deleteAttribute('uv');
       if (data.metadata) {
         data.metadata.dispose();
         data.mesh.userData.structuralMetadata = undefined;
@@ -1040,11 +1143,7 @@ export class City {
     const beaconPositions: number[] = [];
     const beaconPhases: number[] = [];
     for (const stats of features.values()) {
-      if (
-        stats.kind === KIND_TOKYO_TOWER ||
-        stats.maxY - (bridge ? 0 : stats.minY) < BEACON_MIN_HEIGHT
-      )
-        continue;
+      if (!stats.extremes) continue;
       const phase = beaconPhase(stats.kind, stats.seed);
       const emitted: [number, number, number][] = [];
       for (const point of stats.extremes) {
@@ -1141,6 +1240,7 @@ export class City {
       const ly = e[1] * x + e[5] * y + e[9] * z + e[13];
       const lz = e[2] * x + e[6] * y + e[10] * z + e[14];
       if (ly < stats.maxY - 4) continue;
+      stats.extremes ??= [];
       const edges = stats.extremes;
       let point = edges[0];
       if (!point) edges[0] = [lx, ly, lz];
