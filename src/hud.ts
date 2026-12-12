@@ -20,25 +20,25 @@ function area(id: string, lon: number, lat: number): Area {
 const AREAS: Area[] = [
   area('odaiba', 139.775, 35.627),
   area('rainbow', 139.7633, 35.6365),
-  area('hamamatsucho', 139.757, 35.655),
   area('tokyotower', 139.7454, 35.6586),
   area('roppongi', 139.7292, 35.6605),
   area('shibuya', 139.7005, 35.6595),
-  area('harajuku', 139.7027, 35.6702),
+  area('harajuku', 139.7005, 35.6715),
   area('shinjuku', 139.695, 35.6896),
-  area('ichigaya', 139.7355, 35.692),
+  area('akasaka', 139.7287, 35.6803),
+  area('diet', 139.745, 35.676),
   area('kokyo', 139.7528, 35.6852),
-  area('marunouchi', 139.7645, 35.6812),
-  area('ginza', 139.765, 35.6717),
-  area('tsukiji', 139.772, 35.6655),
-  area('nihonbashi', 139.7745, 35.684),
+  area('tokyostation', 139.7635, 35.682),
   area('akihabara', 139.773, 35.6984),
-  area('ryogoku', 139.793, 35.696),
+  area('ueno', 139.7745, 35.7125),
   area('asakusa', 139.7967, 35.7119),
   area('skytree', 139.8107, 35.7101),
-  area('kinshicho', 139.814, 35.6968),
-  area('kiba', 139.806, 35.672),
-  area('toyosu', 139.796, 35.655),
+  area('ryogoku', 139.7935, 35.698),
+  area('sumida', 139.7885, 35.6905),
+  area('nihonbashi', 139.781, 35.6848),
+  area('ginza', 139.768, 35.6752),
+  area('tsukiji', 139.772, 35.6655),
+  area('toyosu', 139.793, 35.65),
 ];
 
 /** Locale keys under `hint`, in the order they are listed. */
@@ -58,6 +58,8 @@ const CREDITS: [key: string, url: string][] = [
 const LABEL_LEAD = 700;
 const HINT_VISIBLE_MS = 9000;
 const MENU_ID = 'hud-menu';
+/** Inputs a browser accepts as permission to start audio. */
+const MUSIC_GESTURES = ['pointerup', 'keydown'];
 
 function element(tag: string, className: string, text = ''): HTMLElement {
   const node = document.createElement(tag);
@@ -105,8 +107,15 @@ export class Hud {
   private readonly overlayCredit = element('div', 'overlay-credit');
   private number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
   private readonly modeButton = element('button', 'hud-mode');
+  private readonly musicButton = element('button', 'hud-music-button');
   private readonly menuButton = element('button', 'hud-menu-button');
   private readonly menu = element('div', 'hud-menu');
+  private music: HTMLAudioElement | null = null;
+  // The music button answers its own press; starting here too would have its click pause again.
+  private readonly resumeMusic = (event: Event): void => {
+    const onButton = event.target instanceof Node && this.musicButton.contains(event.target);
+    if (!onButton) this.playMusic();
+  };
   private currentArea = '';
   private shownArea: Area | null = null;
   private day = false;
@@ -120,10 +129,12 @@ export class Hud {
     this.areaBlock.append(this.areaSub, this.areaName, this.stats);
     this.modeButton.setAttribute('type', 'button');
     this.modeButton.addEventListener('click', onToggleTime);
+    this.musicButton.setAttribute('type', 'button');
+    this.musicButton.addEventListener('click', () => this.toggleMusic());
 
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
-    corner.append(this.modeButton, this.menuButton, this.menu);
+    corner.append(this.modeButton, this.musicButton, this.menuButton, this.menu);
     this.root.append(this.areaBlock, this.hints, corner);
 
     const card = element('div', 'overlay-card');
@@ -160,11 +171,62 @@ export class Hud {
     this.overlayStatus.textContent = t('loading');
     this.overlayCredit.textContent = t('credit.short');
     this.menuButton.setAttribute('aria-label', t('menu.label'));
+    this.updateMusicButton();
     this.fillMenu();
     this.setDay(this.day);
     if (this.shownArea) this.showArea(this.shownArea);
     // The readout is rewritten on the next frame.
     this.lastAltitude = Number.NaN;
+  }
+
+  private createMusic(): HTMLAudioElement {
+    const music = new Audio(`${import.meta.env.BASE_URL}audio/midnight-metropolis.m4a`);
+    music.loop = true;
+    music.preload = 'none';
+    music.addEventListener('play', () => this.updateMusicButton());
+    music.addEventListener('pause', () => this.updateMusicButton());
+    music.addEventListener('error', () => {
+      this.music = null;
+      this.awaitGesture(false);
+      this.updateMusicButton();
+    });
+    return music;
+  }
+
+  /** A browser that refuses to start audio before any input gets it on the next gesture. */
+  private playMusic(): void {
+    this.music ??= this.createMusic();
+    void this.music.play().then(
+      () => this.awaitGesture(false),
+      () => {
+        this.awaitGesture(true);
+        this.updateMusicButton();
+      },
+    );
+  }
+
+  private awaitGesture(waiting: boolean): void {
+    for (const type of MUSIC_GESTURES) {
+      if (waiting) window.addEventListener(type, this.resumeMusic);
+      else window.removeEventListener(type, this.resumeMusic);
+    }
+  }
+
+  private toggleMusic(): void {
+    if (this.music && !this.music.paused) {
+      this.music.pause();
+      this.awaitGesture(false);
+    } else {
+      this.playMusic();
+    }
+    this.updateMusicButton();
+  }
+
+  private updateMusicButton(): void {
+    const playing = this.music !== null && !this.music.paused && !this.music.ended;
+    this.musicButton.textContent = t(playing ? 'music.on' : 'music.off');
+    this.musicButton.setAttribute('aria-label', t(playing ? 'music.pause' : 'music.play'));
+    this.musicButton.setAttribute('aria-pressed', String(playing));
   }
 
   toggle(): void {
@@ -249,6 +311,7 @@ export class Hud {
   reveal(): void {
     this.setLoadingProgress(100);
     this.overlay.classList.add('is-hidden');
+    this.playMusic();
     window.setTimeout(() => this.hints.classList.add('is-hidden'), HINT_VISIBLE_MS);
   }
 

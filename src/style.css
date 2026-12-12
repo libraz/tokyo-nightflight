@@ -125,6 +125,7 @@ canvas:active {
 }
 
 .hud-mode,
+.hud-music-button,
 .hud-menu-button {
   pointer-events: auto;
   min-height: 44px;
@@ -166,17 +167,27 @@ canvas:active {
   padding: 0;
 }
 
+.hud-music-button {
+  min-width: 76px;
+  padding: 0 10px;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .hud-mode:hover {
   color: var(--ink);
 }
 
+.hud-music-button:hover,
+.hud-music-button[aria-pressed="true"],
 .hud-menu-button:hover,
 .hud-menu-button[aria-expanded="true"] {
   background: rgb(244 240 232 / 0.16);
   border-color: rgb(244 240 232 / 0.7);
 }
 
-.hud-mode:active {
+.hud-mode:active,
+.hud-music-button:active {
   transform: scale(0.97);
 }
 
@@ -185,12 +196,14 @@ canvas:active {
 }
 
 .hud-mode:focus-visible,
+.hud-music-button:focus-visible,
 .hud-menu-button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
 
 .hud.is-hidden .hud-mode,
+.hud.is-hidden .hud-music-button,
 .hud.is-hidden .hud-menu-button {
   pointer-events: none;
 }

@@ -20,6 +20,12 @@
     "toDay": "昼にする",
     "toNight": "夜にする"
   },
+  "music": {
+    "on": "♫ ON",
+    "off": "♫ OFF",
+    "play": "BGMを再生",
+    "pause": "BGMを停止"
+  },
   "menu": {
     "label": "メニュー",
     "controls": "操作",
@@ -32,21 +38,21 @@
     "osm": "道路・水域: © OpenStreetMap contributors",
     "openmaptiles": "タイルスキーマ: © OpenMapTiles",
     "openfreemap": "タイル: OpenFreeMap",
-    "gsi": "航空写真: 国土地理院",
+    "gsi": "航空写真・標高タイル（加工）: 国土地理院",
     "notices": "オープンソースライセンス"
   },
   "area": {
     "odaiba": { "name": "お台場", "sub": "Odaiba" },
     "rainbow": { "name": "レインボーブリッジ", "sub": "Rainbow Bridge" },
-    "hamamatsucho": { "name": "浜松町", "sub": "Hamamatsucho" },
     "tokyotower": { "name": "東京タワー", "sub": "Tokyo Tower" },
     "roppongi": { "name": "六本木", "sub": "Roppongi" },
     "shibuya": { "name": "渋谷", "sub": "Shibuya" },
     "harajuku": { "name": "原宿", "sub": "Harajuku" },
     "shinjuku": { "name": "新宿", "sub": "Shinjuku" },
-    "ichigaya": { "name": "市ヶ谷", "sub": "Ichigaya" },
+    "akasaka": { "name": "赤坂", "sub": "Akasaka" },
+    "diet": { "name": "国会議事堂", "sub": "National Diet" },
     "kokyo": { "name": "皇居", "sub": "Imperial Palace" },
-    "marunouchi": { "name": "丸の内", "sub": "Marunouchi" },
+    "tokyostation": { "name": "東京駅", "sub": "Tokyo Station" },
     "ginza": { "name": "銀座", "sub": "Ginza" },
     "tsukiji": { "name": "築地", "sub": "Tsukiji" },
     "nihonbashi": { "name": "日本橋", "sub": "Nihonbashi" },
@@ -54,8 +60,8 @@
     "ryogoku": { "name": "両国", "sub": "Ryogoku" },
     "asakusa": { "name": "浅草", "sub": "Asakusa" },
     "skytree": { "name": "東京スカイツリー", "sub": "Tokyo Skytree" },
-    "kinshicho": { "name": "錦糸町", "sub": "Kinshicho" },
-    "kiba": { "name": "木場", "sub": "Kiba" },
+    "ueno": { "name": "上野", "sub": "Ueno" },
+    "sumida": { "name": "隅田川", "sub": "Sumida River" },
     "toyosu": { "name": "豊洲", "sub": "Toyosu" }
   }
 }

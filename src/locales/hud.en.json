@@ -20,6 +20,12 @@
     "toDay": "Switch to day",
     "toNight": "Switch to night"
   },
+  "music": {
+    "on": "♫ ON",
+    "off": "♫ OFF",
+    "play": "Play background music",
+    "pause": "Pause background music"
+  },
   "menu": {
     "label": "Menu",
     "controls": "Controls",
@@ -32,21 +38,21 @@
     "osm": "Roads and water: © OpenStreetMap contributors",
     "openmaptiles": "Tile schema: © OpenMapTiles",
     "openfreemap": "Tiles: OpenFreeMap",
-    "gsi": "Aerial photos: Geospatial Information Authority of Japan",
+    "gsi": "Aerial photos and processed elevation tiles: Geospatial Information Authority of Japan",
     "notices": "Open-source licenses"
   },
   "area": {
     "odaiba": { "name": "Odaiba", "sub": "お台場" },
     "rainbow": { "name": "Rainbow Bridge", "sub": "レインボーブリッジ" },
-    "hamamatsucho": { "name": "Hamamatsucho", "sub": "浜松町" },
     "tokyotower": { "name": "Tokyo Tower", "sub": "東京タワー" },
     "roppongi": { "name": "Roppongi", "sub": "六本木" },
     "shibuya": { "name": "Shibuya", "sub": "渋谷" },
     "harajuku": { "name": "Harajuku", "sub": "原宿" },
     "shinjuku": { "name": "Shinjuku", "sub": "新宿" },
-    "ichigaya": { "name": "Ichigaya", "sub": "市ヶ谷" },
+    "akasaka": { "name": "Akasaka", "sub": "赤坂" },
+    "diet": { "name": "National Diet", "sub": "国会議事堂" },
     "kokyo": { "name": "Imperial Palace", "sub": "皇居" },
-    "marunouchi": { "name": "Marunouchi", "sub": "丸の内" },
+    "tokyostation": { "name": "Tokyo Station", "sub": "東京駅" },
     "ginza": { "name": "Ginza", "sub": "銀座" },
     "tsukiji": { "name": "Tsukiji", "sub": "築地" },
     "nihonbashi": { "name": "Nihonbashi", "sub": "日本橋" },
@@ -54,8 +60,8 @@
     "ryogoku": { "name": "Ryogoku", "sub": "両国" },
     "asakusa": { "name": "Asakusa", "sub": "浅草" },
     "skytree": { "name": "Tokyo Skytree", "sub": "東京スカイツリー" },
-    "kinshicho": { "name": "Kinshicho", "sub": "錦糸町" },
-    "kiba": { "name": "Kiba", "sub": "木場" },
+    "ueno": { "name": "Ueno", "sub": "上野" },
+    "sumida": { "name": "Sumida River", "sub": "隅田川" },
     "toyosu": { "name": "Toyosu", "sub": "豊洲" }
   }
 }
