@@ -1,10 +1,14 @@
 /**
  * @file PLATEAU (MLIT) 3D Tiles endpoints: the 2025 LOD2 building sets for the 23
  * special wards, and the bridge set that covers the bay crossings. Wards under the
- * flight route use the set with photo textures; the rest are untextured.
+ * flight route use the set with photo textures; the rest are untextured. The page loads a
+ * repacked copy from a mirror, so it puts no load on the publisher.
  */
 
-const ASSETS = 'https://assets.cms.plateau.reearth.io/assets';
+/** Where PLATEAU publishes the tilesets. `scripts/mirror-tiles.ts` copies from here. */
+export const SOURCE_ASSETS = 'https://assets.cms.plateau.reearth.io/assets';
+/** Where the page loads them from: the output of `mirror-tiles.ts pack`. */
+const ASSETS = 'https://cache.libraz.net/plateau';
 
 /** Asset paths below `ASSETS`, without the trailing `/tileset.json`. */
 const BUILDING_ASSETS = [
@@ -39,6 +43,9 @@ const TEXTURED_ASSETS = [
 const BRIDGE_ASSETS = [
   '4c/2e16d4-56fd-492f-a67b-bbb38e8ef0d0/13103_minato-ku_pref_2025_citygml_1_op_brid_3dtiles_lod2',
 ];
+
+/** Every asset path, for mirroring. */
+export const ASSET_PATHS: string[] = [...BUILDING_ASSETS, ...TEXTURED_ASSETS, ...BRIDGE_ASSETS];
 
 function tilesetUrl(asset: string): string {
   return `${ASSETS}/${asset}/tileset.json`;

@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "data": "node scripts/fetch-ground.ts",
+    "tiles": "node scripts/mirror-tiles.ts",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
@@ -28,6 +29,7 @@
     "@types/three": "^0.187.0",
     "earcut": "^3.2.4",
     "pbf": "^5.2.1",
+    "sharp": "^0.35.6",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },

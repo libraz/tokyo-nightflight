@@ -26,8 +26,8 @@ Data
 ----
 
 Buildings and bridges: PLATEAU 3D city models, Ministry of Land, Infrastructure,
-  Transport and Tourism of Japan, streamed at run time and re-shaded by this
-  application.
+  Transport and Tourism of Japan. Modified: textures are scaled down in the
+  copy this application loads, and the models are re-shaded when drawn.
   https://www.mlit.go.jp/plateau/
 
 Roads, rails, water and parks (data/ground.json, data/parks.json):
