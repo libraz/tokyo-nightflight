@@ -1,0 +1,13 @@
+ground.json and parks.json in this directory are a database derived from
+OpenStreetMap and are made available under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+
+  (c) OpenStreetMap contributors  https://www.openstreetmap.org/copyright
+  Vector tiles: OpenFreeMap       https://openfreemap.org
+  Tile schema: (c) OpenMapTiles   https://www.openmaptiles.org/
+
+They are produced from those tiles by scripts/fetch-ground.ts in the source
+repository (`yarn data`), which selects roads, rails, platforms, water and park
+land cover and projects them to a local metre grid.
+
+The MIT license that covers the source code does not apply to these files.

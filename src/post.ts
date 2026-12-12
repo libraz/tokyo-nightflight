@@ -1,0 +1,129 @@
+/**
+ * @file Post-processing: HDR bloom for the light sources, then tone mapping,
+ * a vignette and fine grain.
+ */
+import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+const GradeShader = {
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tBloom;
+    uniform float uTime;
+    varying vec2 vUv;
+    void main() {
+      gl_FragColor = texture2D(tDiffuse, vUv);
+      gl_FragColor.rgb += texture2D(tBloom, vUv).rgb;
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      vec3 color = gl_FragColor.rgb;
+      vec2 c = vUv - 0.5;
+      color *= 1.0 - dot(c, c) * 0.75;
+      float grain = fract(sin(dot(vUv * 913.7 + uTime, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      color += grain * 0.018;
+      gl_FragColor = vec4(color, 1.0);
+    }
+  `,
+};
+
+export interface Post {
+  /** Renders a frame at the given tone-mapping exposure and bloom strength. */
+  render(time: number, exposure: number, bloom: number, nightSky: number): void;
+  setSize(width: number, height: number, pixelRatio: number): void;
+}
+
+export function createPost(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+): Post {
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+    type: THREE.HalfFloatType,
+    samples: 4,
+    // The scene needs depth, but the bloom blend and final grade only use
+    // colour. Keep all four colour samples and skip copying depth after each pass.
+    resolveDepthBuffer: false,
+    storeMultisampledDepthBuffer: false,
+  });
+  // Use Three's bloom kernels and mip weights, but stop before the additive
+  // draw back into the multisampled scene. Grade the sum in linear HDR instead.
+  const bloomPass = new UnrealBloomPass(size.clone(), 0.5, 0.55, 0.8);
+  const { materialHighPassFilter, separableBlurMaterials, compositeMaterial } = bloomPass;
+  const horizontal = bloomPass.renderTargetsHorizontal;
+  const vertical = bloomPass.renderTargetsVertical;
+  const grade = new THREE.ShaderMaterial({
+    ...GradeShader,
+    uniforms: {
+      tDiffuse: { value: target.texture },
+      tBloom: { value: horizontal[0].texture },
+      uTime: { value: 0 },
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
+  const quad = new FullScreenQuad(grade);
+  const draw = (material: THREE.ShaderMaterial, output: THREE.WebGLRenderTarget | null) => {
+    renderer.setRenderTarget(output);
+    quad.material = material;
+    quad.render(renderer);
+  };
+  materialHighPassFilter.uniforms.tDiffuse.value = target.texture;
+
+  return {
+    render(time, exposure, bloom, nightSky) {
+      renderer.toneMappingExposure = exposure;
+      const previous = renderer.getRenderTarget();
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+
+      compositeMaterial.uniforms.bloomStrength.value = bloom;
+      // A broad luminance transition picks up small, partially covered windows without a hard cutoff.
+      compositeMaterial.uniforms.bloomRadius.value = THREE.MathUtils.lerp(0.55, 0.35, nightSky);
+      materialHighPassFilter.uniforms.luminosityThreshold.value = THREE.MathUtils.lerp(
+        0.8,
+        0.76,
+        nightSky,
+      );
+      materialHighPassFilter.uniforms.smoothWidth.value = THREE.MathUtils.lerp(
+        0.01,
+        0.24,
+        nightSky,
+      );
+      let input = bloomPass.renderTargetBright;
+      draw(materialHighPassFilter, input);
+      for (let i = 0; i < bloomPass.nMips; i++) {
+        const blur = separableBlurMaterials[i];
+        blur.uniforms.colorTexture.value = input.texture;
+        blur.uniforms.direction.value.set(1, 0);
+        draw(blur, horizontal[i]);
+        blur.uniforms.colorTexture.value = horizontal[i].texture;
+        blur.uniforms.direction.value.set(0, 1);
+        draw(blur, vertical[i]);
+        input = vertical[i];
+      }
+      draw(compositeMaterial, horizontal[0]);
+      grade.uniforms.uTime.value = time % 10;
+      draw(grade, null);
+      renderer.setRenderTarget(previous);
+    },
+    setSize(width, height, pixelRatio) {
+      const w = width * pixelRatio;
+      const h = height * pixelRatio;
+      if (size.x === w && size.y === h) return;
+      size.set(w, h);
+      target.setSize(w, h);
+      bloomPass.setSize(w, h);
+    },
+  };
+}

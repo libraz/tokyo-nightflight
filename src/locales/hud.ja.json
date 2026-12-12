@@ -1,0 +1,57 @@
+{
+  "languageName": "日本語",
+  "title": "東京夜間飛行",
+  "subtitle": "Tokyo Night Flight",
+  "loading": "街を読み込んでいます",
+  "stats": "高度 {{altitude}} m ・ {{speed}} km/h",
+  "hint": {
+    "look": "ドラッグ ― 見まわす",
+    "speed": "ホイール ― 速度",
+    "pause": "スペース ― 一時停止",
+    "time": "T ― 昼夜切替",
+    "reset": "ダブルクリック ― 視点を戻す",
+    "hud": "H ― 表示切替"
+  },
+  "mode": {
+    "toDay": "昼にする",
+    "toNight": "夜にする"
+  },
+  "menu": {
+    "label": "メニュー",
+    "controls": "操作",
+    "data": "データ",
+    "language": "言語"
+  },
+  "credit": {
+    "short": "データ: 国土交通省 PLATEAU ・ © OpenStreetMap contributors ・ 国土地理院",
+    "plateau": "建物: 国土交通省 PLATEAU（加工して使用）",
+    "osm": "道路・水域: © OpenStreetMap contributors",
+    "openmaptiles": "タイルスキーマ: © OpenMapTiles",
+    "openfreemap": "タイル: OpenFreeMap",
+    "gsi": "航空写真: 国土地理院",
+    "notices": "オープンソースライセンス"
+  },
+  "area": {
+    "odaiba": { "name": "お台場", "sub": "Odaiba" },
+    "rainbow": { "name": "レインボーブリッジ", "sub": "Rainbow Bridge" },
+    "hamamatsucho": { "name": "浜松町", "sub": "Hamamatsucho" },
+    "tokyotower": { "name": "東京タワー", "sub": "Tokyo Tower" },
+    "roppongi": { "name": "六本木", "sub": "Roppongi" },
+    "shibuya": { "name": "渋谷", "sub": "Shibuya" },
+    "harajuku": { "name": "原宿", "sub": "Harajuku" },
+    "shinjuku": { "name": "新宿", "sub": "Shinjuku" },
+    "ichigaya": { "name": "市ヶ谷", "sub": "Ichigaya" },
+    "kokyo": { "name": "皇居", "sub": "Imperial Palace" },
+    "marunouchi": { "name": "丸の内", "sub": "Marunouchi" },
+    "ginza": { "name": "銀座", "sub": "Ginza" },
+    "tsukiji": { "name": "築地", "sub": "Tsukiji" },
+    "nihonbashi": { "name": "日本橋", "sub": "Nihonbashi" },
+    "akihabara": { "name": "秋葉原", "sub": "Akihabara" },
+    "ryogoku": { "name": "両国", "sub": "Ryogoku" },
+    "asakusa": { "name": "浅草", "sub": "Asakusa" },
+    "skytree": { "name": "東京スカイツリー", "sub": "Tokyo Skytree" },
+    "kinshicho": { "name": "錦糸町", "sub": "Kinshicho" },
+    "kiba": { "name": "木場", "sub": "Kiba" },
+    "toyosu": { "name": "豊洲", "sub": "Toyosu" }
+  }
+}

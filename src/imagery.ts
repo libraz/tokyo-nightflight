@@ -1,0 +1,243 @@
+/**
+ * @file Daytime ground: aerial photograph tiles laid on the ground plane.
+ *
+ * Each zoom level keeps a square block of tiles around a point ahead of the camera;
+ * finer levels cover less ground and draw over coarser ones, so resolution follows
+ * distance without any per-tile bookkeeping. Tiles blend in with daylight and are
+ * neither fetched nor drawn at night.
+ */
+import * as THREE from 'three';
+import type { SharedUniforms } from './environment.ts';
+import { projectLonLat, unprojectLonLat } from './geo.ts';
+import {
+  ATMOSPHERE_GLSL,
+  BACKGROUND_DEPTH_GLSL,
+  BACKGROUND_ORDER,
+  GROUND_GLSL,
+  HASH_GLSL,
+} from './shader-chunks.ts';
+
+const TILE_URL = 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg';
+const MIN_ZOOM = 11;
+const MAX_ZOOM = 17;
+/** Tiles kept on each side of the centre tile of a level. */
+const BLOCK_RADIUS = 3;
+/** How far ahead of the camera a block is centred, as a share of its width. */
+const LEAD = 0.3;
+const MAX_REQUESTS = 8;
+const MAX_ANISOTROPY = 8;
+/** Quads are subdivided so the Mercator grid follows the local projection. */
+const SEGMENTS = 4;
+/** Photograph brightness to albedo under the light it was taken in. */
+const ALBEDO_GAIN = 0.85;
+
+const vertex = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vPos;
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+  ${BACKGROUND_DEPTH_GLSL}
+}
+`;
+
+const fragment = /* glsl */ `
+uniform sampler2D uMap;
+uniform float uDaylight;
+varying vec2 vUv;
+varying vec3 vPos;
+${HASH_GLSL}
+${ATMOSPHERE_GLSL}
+${GROUND_GLSL}
+
+void main() {
+  float dist = distance(vPos, cameraPosition);
+  vec3 albedo = texture2D(uMap, vUv).rgb * ${ALBEDO_GAIN};
+  vec3 color = albedo * (uAmbient + uKeyColor * max(uKeyDir.y, 0.0));
+  gl_FragColor = vec4(
+    mix(color, hazeColor(vPos), surfaceFog(dist)) + outskirtLamps(vPos.xz) * lightFog(dist),
+    uDaylight);
+}
+`;
+
+interface Tile {
+  zoom: number;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null;
+  texture: THREE.Texture | null;
+  requested: boolean;
+}
+
+function tileLon(x: number, zoom: number): number {
+  return (x / 2 ** zoom) * 360 - 180;
+}
+
+function tileLat(y: number, zoom: number): number {
+  return (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** zoom))) * 180) / Math.PI;
+}
+
+export class Imagery {
+  readonly group = new THREE.Group();
+  private readonly tiles = new Map<string, Tile>();
+  private readonly queue: string[] = [];
+  private readonly loader = new THREE.TextureLoader();
+  private readonly index: THREE.BufferAttribute;
+  private readonly forward = new THREE.Vector3();
+  private centres = '';
+  private requests = 0;
+
+  constructor(
+    private readonly uniforms: SharedUniforms,
+    private readonly detailBounds: THREE.Vector4,
+    private readonly anisotropy: number,
+  ) {
+    const index: number[] = [];
+    const row = SEGMENTS + 1;
+    for (let j = 0; j < SEGMENTS; j++) {
+      for (let i = 0; i < SEGMENTS; i++) {
+        const a = j * row + i;
+        index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+      }
+    }
+    this.index = new THREE.BufferAttribute(new Uint16Array(index), 1);
+    this.group.visible = false;
+  }
+
+  /** Keeps the tile blocks centred ahead of the camera while `active`. */
+  update(camera: THREE.PerspectiveCamera, active: boolean): void {
+    this.group.visible = active;
+    if (!active) return;
+
+    camera.getWorldDirection(this.forward);
+    const planar = Math.hypot(this.forward.x, this.forward.z) || 1;
+    const blocks: [number, number, number][] = [];
+    for (let zoom = MIN_ZOOM; zoom <= MAX_ZOOM; zoom++) {
+      const lead =
+        (40075017 * Math.cos((35.67 * Math.PI) / 180) * (2 * BLOCK_RADIUS + 1) * LEAD) / 2 ** zoom;
+      const east = camera.position.x + (this.forward.x / planar) * lead;
+      const south = camera.position.z + (this.forward.z / planar) * lead;
+      const [lon, lat] = unprojectLonLat(east, -south);
+      const n = 2 ** zoom;
+      const latRad = (lat * Math.PI) / 180;
+      blocks.push([
+        zoom,
+        Math.floor(((lon + 180) / 360) * n),
+        Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n),
+      ]);
+    }
+    const centres = blocks.join(';');
+    if (centres !== this.centres) {
+      this.centres = centres;
+      this.retarget(blocks);
+    }
+    this.pump();
+  }
+
+  private retarget(blocks: [number, number, number][]): void {
+    const wanted = new Set<string>();
+    this.queue.length = 0;
+    // Coarse levels are queued first: they cover the most ground per request.
+    for (const [zoom, cx, cy] of blocks) {
+      for (let dy = -BLOCK_RADIUS; dy <= BLOCK_RADIUS; dy++) {
+        for (let dx = -BLOCK_RADIUS; dx <= BLOCK_RADIUS; dx++) {
+          const key = `${zoom}/${cx + dx}/${cy + dy}`;
+          wanted.add(key);
+          let tile = this.tiles.get(key);
+          if (!tile) {
+            tile = { zoom, mesh: null, texture: null, requested: false };
+            this.tiles.set(key, tile);
+          }
+          if (!tile.requested) this.queue.push(key);
+        }
+      }
+    }
+    for (const [key, tile] of this.tiles) {
+      if (wanted.has(key)) continue;
+      this.tiles.delete(key);
+      this.release(tile);
+    }
+  }
+
+  private pump(): void {
+    while (this.requests < MAX_REQUESTS && this.queue.length > 0) {
+      const key = this.queue.shift() as string;
+      const tile = this.tiles.get(key);
+      if (!tile || tile.requested) continue;
+      tile.requested = true;
+      this.requests++;
+      const [zoom, x, y] = key.split('/').map(Number);
+      const url = TILE_URL.replace('{z}', `${zoom}`).replace('{x}', `${x}`).replace('{y}', `${y}`);
+      this.loader.load(
+        url,
+        (texture) => {
+          this.requests--;
+          // The block may have moved on while the image was in flight.
+          if (this.tiles.get(key) !== tile) {
+            texture.dispose();
+            return;
+          }
+          this.show(tile, texture, zoom, x, y);
+        },
+        undefined,
+        // No photograph at this zoom here; the coarser level underneath shows instead.
+        () => {
+          this.requests--;
+        },
+      );
+    }
+  }
+
+  private show(tile: Tile, texture: THREE.Texture, zoom: number, x: number, y: number): void {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = Math.min(this.anisotropy, MAX_ANISOTROPY);
+    tile.texture = texture;
+
+    const row = SEGMENTS + 1;
+    const positions = new Float32Array(row * row * 3);
+    const uvs = new Float32Array(row * row * 2);
+    for (let j = 0; j < row; j++) {
+      for (let i = 0; i < row; i++) {
+        const u = i / SEGMENTS;
+        const v = j / SEGMENTS;
+        const [east, north] = projectLonLat(tileLon(x + u, zoom), tileLat(y + v, zoom));
+        const k = j * row + i;
+        positions.set([east, 0, -north], k * 3);
+        uvs.set([u, 1 - v], k * 2);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setIndex(this.index);
+    geometry.computeBoundingSphere();
+
+    // Blended but kept in the opaque list, so it draws under the water and buildings.
+    const material = new THREE.ShaderMaterial({
+      vertexShader: vertex,
+      fragmentShader: fragment,
+      uniforms: {
+        ...this.uniforms,
+        uMap: { value: texture },
+        uDetailBounds: { value: this.detailBounds },
+      },
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      depthFunc: THREE.LessEqualDepth,
+      depthWrite: false,
+    });
+    tile.mesh = new THREE.Mesh(geometry, material);
+    tile.mesh.renderOrder = BACKGROUND_ORDER.imagery + zoom * 0.01;
+    this.group.add(tile.mesh);
+  }
+
+  private release(tile: Tile): void {
+    if (tile.mesh) {
+      this.group.remove(tile.mesh);
+      tile.mesh.geometry.dispose();
+      tile.mesh.material.dispose();
+    }
+    tile.texture?.dispose();
+  }
+}

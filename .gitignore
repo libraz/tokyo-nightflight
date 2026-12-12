@@ -1,0 +1,31 @@
+# Dependencies (Yarn 4, node-modules linker)
+node_modules/
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
+
+# Build and test output
+dist/
+*.tsbuildinfo
+coverage/
+
+# Local environment
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# AI agents
+.claude
+CLAUDE.md
+AGENT.md
+AGENTS.md
+.serena/
+
+# Internal planning and design notes
+backup/

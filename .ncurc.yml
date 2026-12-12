@@ -1,0 +1,10 @@
+# Packages `ncu -u` must not raise, and why. Drop an entry once its blocker is
+# gone so the next run picks the package up again.
+reject:
+  # @types/node: tracks the Node major pinned in mise.toml and .node-version (24).
+  # Raise it together with that pin, not ahead of it.
+  - "@types/node"
+
+# Yarn refuses to install versions younger than npmMinimalAgeGate (24h by default),
+# so proposing them here would only produce an uninstallable package.json.
+cooldown: 1d
