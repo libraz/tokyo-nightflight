@@ -4,10 +4,13 @@
 [![Data license](https://img.shields.io/badge/data-ODbL--1.0-blue)](public/data/LICENSE.txt)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![three.js](https://img.shields.io/badge/three.js-r187-black?logo=three.js)](https://threejs.org/)
+[![Demo](https://img.shields.io/badge/demo-tokyo--nightflight.libraz.net-2563eb)](https://tokyo-nightflight.libraz.net/)
 
-Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空をブラウザの中で飛ぶデモです。three.js で描く静的なページです。建物は国土交通省の 3D 都市モデル PLATEAU を実行時に読み込んだ実在のもので、お台場から東京タワー、渋谷、新宿、皇居、東京スカイツリーを巡って元の場所へ戻ります。
+Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空をブラウザの中で飛ぶデモです。three.js で描く静的なページです。建物は国土交通省の 3D 都市モデル PLATEAU による実在のもので、お台場から東京タワー、渋谷、新宿、皇居、東京スカイツリーを巡って元の場所へ戻ります。
 
-> Astra 6.3 の試験として作った実験作です。建物の読み込み元である PLATEAU 配信サービスも試験運用で、提供期間やサービスレベルは保証されていません。予告なく街が表示されなくなることがあります。
+[デモを開く](https://tokyo-nightflight.libraz.net/)
+
+> Astra 6.3 の試験として作った実験作です。
 
 ## できること
 
@@ -30,16 +33,19 @@ Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空を�
 
 ## はじめに
 
-Node 24 と Yarn 4 を `mise.toml` で固定しています。
+[デモ](https://tokyo-nightflight.libraz.net/)は何も入れずに開けます。手元で動かす場合は、Node 24 と Yarn 4 を `mise.toml` で固定しています。
 
 ```sh
 yarn install
 yarn dev        # http://localhost:5173
 yarn build      # dist/ に静的サイトを出力
 yarn data       # OpenStreetMap のタイルから public/data/ を作り直す
+yarn tiles      # PLATEAU のタイルを自前のストレージに複製する
 ```
 
 `yarn data` が必要なのは、範囲を変えるときと新しい地図データを取り込むときだけです。地上の描画はこのスナップショットに合わせて調整してあるので、生成済みのファイルをリポジトリに入れています。
+
+建物は PLATEAU から直接読み込みません。`yarn tiles` はタイルセットを一度だけダウンロードし、テクスチャをページが描画する大きさまで縮小し、gzip して rclone でアップロードします。`src/datasets.ts` はその複製を指しています。自分で複製を配信するときだけ実行してください。手順は `scripts/mirror-tiles.ts` の冒頭にあります。
 
 | 操作           | 動き                   |
 | -------------- | ---------------------- |
@@ -54,11 +60,11 @@ yarn data       # OpenStreetMap のタイルから public/data/ を作り直す
 
 ## データと出典
 
-| 対象                   | 出典                                                                                                                                                                                         | 条件                                                                                 |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 建物、橋               | 国土交通省 [PLATEAU](https://www.mlit.go.jp/plateau/)                                                                                                                                        | PLATEAU サイトポリシー（CC BY 4.0 互換）。実行時に読み込み、加工して表示しています。 |
-| 道路、鉄道、水域、公園 | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors。[OpenFreeMap](https://openfreemap.org) のタイル（© [OpenMapTiles](https://www.openmaptiles.org/) スキーマ）から生成 | ODbL 1.0。`public/data/` に収録しています。                                          |
-| 航空写真               | 国土地理院 [地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)                                                                                                                   | 国土地理院コンテンツ利用規約（出典の明示）。実行時に読み込みます。                   |
+| 対象                   | 出典                                                                                                                                                                                         | 条件                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 建物、橋               | 国土交通省 [PLATEAU](https://www.mlit.go.jp/plateau/)                                                                                                                                        | PLATEAU サイトポリシー（CC BY 4.0 互換）。テクスチャを縮小し、表示時に加工しています。複製から配信しています。 |
+| 道路、鉄道、水域、公園 | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors。[OpenFreeMap](https://openfreemap.org) のタイル（© [OpenMapTiles](https://www.openmaptiles.org/) スキーマ）から生成 | ODbL 1.0。`public/data/` に収録しています。                                                                    |
+| 航空写真               | 国土地理院 [地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)                                                                                                                   | 国土地理院コンテンツ利用規約（出典の明示）。実行時に読み込みます。                                             |
 
 同梱しているソフトウェアは [`public/THIRD-PARTY-NOTICES.txt`](public/THIRD-PARTY-NOTICES.txt) にまとめています。
 
