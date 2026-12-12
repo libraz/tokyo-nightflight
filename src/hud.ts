@@ -4,7 +4,7 @@
  */
 import type * as THREE from 'three';
 import { projectLonLat } from './geo.ts';
-import { LANGUAGE_PARAM, language, languages, t } from './i18n.ts';
+import { LANGUAGE_PARAM, language, languages, setLanguage, t } from './i18n.ts';
 
 interface Area {
   id: string;
@@ -99,11 +99,17 @@ export class Hud {
   private readonly loadingProgress = element('div', 'overlay-progress');
   private readonly loadingFill = element('span', 'overlay-progress-fill');
   private readonly loadingValue = element('span', 'overlay-progress-value', '0%');
-  private readonly number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
+  private readonly overlaySub = element('div', 'overlay-sub');
+  private readonly overlayTitle = element('h1', 'overlay-title');
+  private readonly overlayStatus = element('div', 'overlay-status');
+  private readonly overlayCredit = element('div', 'overlay-credit');
+  private number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
   private readonly modeButton = element('button', 'hud-mode');
   private readonly menuButton = element('button', 'hud-menu-button');
   private readonly menu = element('div', 'hud-menu');
   private currentArea = '';
+  private shownArea: Area | null = null;
+  private day = false;
   private lastAltitude = Number.NaN;
   private lastSpeed = Number.NaN;
   private loadingPercent = 0;
@@ -115,10 +121,6 @@ export class Hud {
     this.modeButton.setAttribute('type', 'button');
     this.modeButton.addEventListener('click', onToggleTime);
 
-    for (const key of HINTS) {
-      this.hints.append(element('li', '', t(`hint.${key}`)));
-    }
-
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
     corner.append(this.modeButton, this.menuButton, this.menu);
@@ -127,7 +129,6 @@ export class Hud {
     const card = element('div', 'overlay-card');
     const loadingTrack = element('span', 'overlay-progress-track');
     this.loadingProgress.setAttribute('role', 'progressbar');
-    this.loadingProgress.setAttribute('aria-label', t('loading'));
     this.loadingProgress.setAttribute('aria-valuemin', '0');
     this.loadingProgress.setAttribute('aria-valuemax', '100');
     this.loadingProgress.setAttribute('aria-valuenow', '0');
@@ -135,13 +136,9 @@ export class Hud {
     this.loadingValue.setAttribute('aria-hidden', 'true');
     loadingTrack.append(this.loadingFill);
     this.loadingProgress.append(loadingTrack, this.loadingValue);
-    card.append(
-      element('div', 'overlay-sub', t('subtitle')),
-      element('h1', 'overlay-title', t('title')),
-      element('div', 'overlay-status', t('loading')),
-      this.loadingProgress,
-    );
-    this.overlay.append(card, element('div', 'overlay-credit', t('credit.short')));
+    card.append(this.overlaySub, this.overlayTitle, this.overlayStatus, this.loadingProgress);
+    this.overlay.append(card, this.overlayCredit);
+    this.translate();
     parent.append(this.root, this.overlay);
 
     this.areaBlock.addEventListener('transitionend', () => this.swapArea());
@@ -149,7 +146,25 @@ export class Hud {
 
   /** Labels the day/night control with the change it will make. */
   setDay(day: boolean): void {
+    this.day = day;
     this.modeButton.textContent = t(day ? 'mode.toNight' : 'mode.toDay');
+  }
+
+  /** Writes every piece of text in the current language; runs again when it changes. */
+  private translate(): void {
+    this.number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
+    this.hints.replaceChildren(...HINTS.map((key) => element('li', '', t(`hint.${key}`))));
+    this.loadingProgress.setAttribute('aria-label', t('loading'));
+    this.overlaySub.textContent = t('subtitle');
+    this.overlayTitle.textContent = t('title');
+    this.overlayStatus.textContent = t('loading');
+    this.overlayCredit.textContent = t('credit.short');
+    this.menuButton.setAttribute('aria-label', t('menu.label'));
+    this.fillMenu();
+    this.setDay(this.day);
+    if (this.shownArea) this.showArea(this.shownArea);
+    // The readout is rewritten on the next frame.
+    this.lastAltitude = Number.NaN;
   }
 
   toggle(): void {
@@ -157,15 +172,26 @@ export class Hud {
     this.setMenuOpen(false);
   }
 
-  /** Fills the menu and wires its button, Escape and outside presses to open and close it. */
+  /** Wires the menu button, Escape and outside presses to open and close the menu. */
   private buildMenu(corner: HTMLElement): void {
     this.menuButton.setAttribute('type', 'button');
-    this.menuButton.setAttribute('aria-label', t('menu.label'));
     this.menuButton.setAttribute('aria-controls', MENU_ID);
     this.menuButton.append(element('span', 'hud-menu-bar'), element('span', 'hud-menu-bar'));
     this.menu.id = MENU_ID;
     this.setMenuOpen(false);
 
+    this.menuButton.addEventListener('click', () => this.setMenuOpen(this.menu.inert));
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || this.menu.inert) return;
+      this.setMenuOpen(false);
+      this.menuButton.focus();
+    });
+    window.addEventListener('pointerdown', (event) => {
+      if (!corner.contains(event.target as Node)) this.setMenuOpen(false);
+    });
+  }
+
+  private fillMenu(): void {
     const controls = HINTS.map((key) => element('span', '', t(`hint.${key}`)));
     const credits = CREDITS.map(([key, url]) => {
       const node = link(t(`credit.${key}`), url);
@@ -177,23 +203,27 @@ export class Hud {
       const node = link(name, `?${LANGUAGE_PARAM}=${code}`);
       node.lang = code;
       if (code === language()) node.setAttribute('aria-current', 'true');
+      // The link still works when opened in a new tab; a plain press switches in place.
+      node.addEventListener('click', (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        void this.switchLanguage(code);
+      });
       return node;
     });
-    this.menu.append(
+    this.menu.replaceChildren(
       section(t('menu.controls'), list('hud-menu-controls', controls)),
       section(t('menu.data'), list('hud-menu-links', credits)),
       section(t('menu.language'), list('hud-menu-languages', choices)),
     );
+  }
 
-    this.menuButton.addEventListener('click', () => this.setMenuOpen(this.menu.inert));
-    window.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || this.menu.inert) return;
-      this.setMenuOpen(false);
-      this.menuButton.focus();
-    });
-    window.addEventListener('pointerdown', (event) => {
-      if (!corner.contains(event.target as Node)) this.setMenuOpen(false);
-    });
+  private async switchLanguage(code: string): Promise<void> {
+    if (code === language()) return;
+    await setLanguage(code);
+    this.translate();
+    // The pressed link was rebuilt; focus moves to its replacement.
+    this.menu.querySelector<HTMLElement>('[aria-current]')?.focus();
   }
 
   private setMenuOpen(open: boolean): void {
@@ -253,9 +283,14 @@ export class Hud {
 
   private swapArea(): void {
     if (!this.pendingArea) return;
-    this.areaName.textContent = t(`area.${this.pendingArea.id}.name`);
-    this.areaSub.textContent = t(`area.${this.pendingArea.id}.sub`);
+    this.showArea(this.pendingArea);
     this.pendingArea = null;
     this.areaBlock.classList.remove('is-changing');
+  }
+
+  private showArea(area: Area): void {
+    this.shownArea = area;
+    this.areaName.textContent = t(`area.${area.id}.name`);
+    this.areaSub.textContent = t(`area.${area.id}.sub`);
   }
 }
