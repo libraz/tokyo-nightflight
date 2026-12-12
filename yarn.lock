@@ -575,6 +575,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/draco3d@npm:^1.4.10":
+  version: 1.4.10
+  resolution: "@types/draco3d@npm:1.4.10"
+  checksum: 10c0/431e333b2fd67e2b081e8697e71dfb82a125fc04b2cbfa0205e4d521719d3749c964b2bf82bb7944ba0a12e5bc3d9afe387a58e68b195d838fcdbc65c8572a35
+  languageName: node
+  linkType: hard
+
 "@types/earcut@npm:^3.2.4":
   version: 3.2.4
   resolution: "@types/earcut@npm:3.2.4"
@@ -779,6 +786,13 @@ __metadata:
   version: 2.1.2
   resolution: "detect-libc@npm:2.1.2"
   checksum: 10c0/acc675c29a5649fa1fb6e255f993b8ee829e510b6b56b0910666949c80c364738833417d0edb5f90e4e46be17228b0f2b66a010513984e18b15deeeac49369c4
+  languageName: node
+  linkType: hard
+
+"draco3d@npm:^1.5.9":
+  version: 1.5.9
+  resolution: "draco3d@npm:1.5.9"
+  checksum: 10c0/c07c8dfb5dbcf316f12a9fd02a86024597e79ea05b1fce58e96cb0941740cea64f5d2ed6c060662182011b2bb5af3ac125d28055454abd0da449036ea82c66ed
   languageName: node
   linkType: hard
 
@@ -1318,9 +1332,11 @@ __metadata:
     3d-tiles-renderer: "npm:^0.5.4"
     "@biomejs/biome": "npm:^2.6.10"
     "@mapbox/vector-tile": "npm:^3.0.0"
+    "@types/draco3d": "npm:^1.4.10"
     "@types/earcut": "npm:^3.2.4"
     "@types/node": "npm:^24.0.0"
     "@types/three": "npm:^0.187.0"
+    draco3d: "npm:^1.5.9"
     earcut: "npm:^3.2.4"
     i18next: "npm:^27.2.11"
     pbf: "npm:^5.2.1"

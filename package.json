@@ -24,9 +24,11 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@mapbox/vector-tile": "^3.0.0",
+    "@types/draco3d": "^1.4.10",
     "@types/earcut": "^3.2.4",
     "@types/node": "^24.0.0",
     "@types/three": "^0.187.0",
+    "draco3d": "^1.5.9",
     "earcut": "^3.2.4",
     "pbf": "^5.2.1",
     "sharp": "^0.35.6",
