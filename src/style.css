@@ -143,9 +143,17 @@ canvas:active {
     transform 0.12s ease;
 }
 
+/* A quiet text button: day mode is a side view, not the main control. */
 .hud-mode {
-  padding: 0 22px;
+  padding: 0 12px;
+  border-color: transparent;
+  background: none;
+  backdrop-filter: none;
+  color: var(--ink-dim);
   letter-spacing: 0.18em;
+  transition:
+    color 0.2s ease,
+    transform 0.12s ease;
 }
 
 :lang(en) .hud-mode {
@@ -158,7 +166,10 @@ canvas:active {
   padding: 0;
 }
 
-.hud-mode:hover,
+.hud-mode:hover {
+  color: var(--ink);
+}
+
 .hud-menu-button:hover,
 .hud-menu-button[aria-expanded="true"] {
   background: rgb(244 240 232 / 0.16);
