@@ -16,8 +16,12 @@ Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空を�
 
 - 東京 23 区の LOD2 建物に、窓明かりと高層ビルの航空障害灯を描き足しています。
 - 街灯に照らされた道路、車の流れ、線路、駅のホーム、列車を OpenStreetMap の形状から描きます。
+- 山手線、中央線快速、中央・総武線各駅停車、埼京線の計12区間では、路線ごとの帯色をまとった列車が駅で約15秒停車します。
+- 東海道・東北新幹線の計8区間では、流線形の列車が区間ごとに速度を変えて走ります。東京駅と品川駅では、編成全体が収まる線路で約20秒停車します。速度や停車時間、編成は映像用の設定です。
 - 東京湾と川が街を映し、波が光を縦に引き伸ばします。
 - 鉄骨を組んだ東京タワー、東京スカイツリーのライティング、レインボーブリッジがあります。
+- 東京スカイツリーは[公式の照明デザイン](https://www.tokyo-skytree.jp/about/design/lighting/)を参考に、3分間の演出を繰り返します。日没頃は月別に概算した点灯開始の演出、それ以外は深夜も含め日替わりの通常演出を表示します。`?skytree=auto` では日本時間の深夜0時から朝6時まで誕生石色の深夜演出に切り替わります。特別イベントには連動しません。
+  URLの末尾に `?at=0.605&paused&skytree=iki` を付けると、カメラを止めて「粋」を鑑賞できます。`iki` を `miyabi`（雅）、`nobori`（幟）、`opening`（点灯開始）、`late`（深夜）に替えて各演出を確認できます。
 - 太陽高度ひとつですべての光が決まります。昼の地面は航空写真です。
 - 雲、月、星を描き、ブルームとトーンマッピングをかけています。
 
@@ -39,13 +43,14 @@ Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空を�
 yarn install
 yarn dev        # http://localhost:5173
 yarn build      # dist/ に静的サイトを出力
-yarn data       # OpenStreetMap のタイルから public/data/ を作り直す
+yarn data       # OpenStreetMap から道路・水域・公園のデータを再生成
+node scripts/park-relief.ts  # 国土地理院の標高タイルから公園の陰影を再生成
 yarn tiles      # PLATEAU のタイルを自前のストレージに複製する
 ```
 
 `yarn data` が必要なのは、範囲を変えるときと新しい地図データを取り込むときだけです。地上の描画はこのスナップショットに合わせて調整してあるので、生成済みのファイルをリポジトリに入れています。
 
-建物は PLATEAU から直接読み込みません。`yarn tiles` はタイルセットを一度だけダウンロードし、テクスチャをページが描画する大きさまで縮小し、gzip して rclone でアップロードします。`src/datasets.ts` はその複製を指しています。自分で複製を配信するときだけ実行してください。手順は `scripts/mirror-tiles.ts` の冒頭にあります。
+建物は PLATEAU から直接読み込みません。`yarn tiles` はタイルセットを一度だけダウンロードし、ページに必要な形へ詰め直し（頂点を共有する形で形状を再エンコードし、テクスチャを描画する大きさまで縮小し、ページが読まない属性を除きます）、gzip して rclone でアップロードします。`src/datasets.ts` はその複製を指しています。自分で複製を配信するときだけ実行してください。手順は `scripts/mirror-tiles.ts` の冒頭にあります。
 
 | 操作           | 動き                   |
 | -------------- | ---------------------- |
@@ -56,15 +61,19 @@ yarn tiles      # PLATEAU のタイルを自前のストレージに複製する
 | T              | 昼夜を切り替える       |
 | H              | 文字の表示を切り替える |
 
+右下の BGM ボタンで「Midnight Metropolis」のループ再生と一時停止を切り替えます。飛行が始まると同時に再生します。操作があるまで音を出せないブラウザでは、最初のクリック、タップ、キー入力で始まります。Suno で生成した曲を libsonare で −23 LUFS に調整しています。
+
 右下のメニューボタンから、この操作一覧とデータの出典を確認でき、言語も切り替えられます。表示は英語と日本語で、ブラウザの言語設定に従います。URL に `?lang=ja` か `?lang=en` を付けると固定できます。
 
 ## データと出典
 
-| 対象                   | 出典                                                                                                                                                                                         | 条件                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 建物、橋               | 国土交通省 [PLATEAU](https://www.mlit.go.jp/plateau/)                                                                                                                                        | PLATEAU サイトポリシー（CC BY 4.0 互換）。テクスチャを縮小し、表示時に加工しています。複製から配信しています。 |
-| 道路、鉄道、水域、公園 | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors。[OpenFreeMap](https://openfreemap.org) のタイル（© [OpenMapTiles](https://www.openmaptiles.org/) スキーマ）から生成 | ODbL 1.0。`public/data/` に収録しています。                                                                    |
-| 航空写真               | 国土地理院 [地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)                                                                                                                   | 国土地理院コンテンツ利用規約（出典の明示）。実行時に読み込みます。                                             |
+| 対象                   | 出典                                                                                                                                                                                         | 条件                                                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 建物、橋               | 国土交通省 [PLATEAU](https://www.mlit.go.jp/plateau/)                                                                                                                                        | PLATEAU サイトポリシー（CC BY 4.0 互換）。配信用に詰め直し、表示時に加工しています。複製から配信しています。 |
+| 道路、鉄道、水域、公園 | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors。[OpenFreeMap](https://openfreemap.org) のタイル（© [OpenMapTiles](https://www.openmaptiles.org/) スキーマ）から生成 | ODbL 1.0。`public/data/` に収録しています。                                                                  |
+| 新幹線の線路照合       | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors。[BBBike の東京データ](https://download.bbbike.org/osm/bbbike/Tokyo/) から照合                                       | ODbL 1.0。`src/shinkansen.ts` の線路対応表。                                                                 |
+| 公園の陰影             | 国土地理院 [標高タイル](https://maps.gsi.go.jp/development/ichiran.html#dem) を加工                                                                                                          | `public/data/park-relief.json` に収録しています。                                                            |
+| 航空写真               | 国土地理院 [地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)                                                                                                                   | 国土地理院コンテンツ利用規約（出典の明示）。実行時に読み込みます。                                           |
 
 同梱しているソフトウェアは [`public/THIRD-PARTY-NOTICES.txt`](public/THIRD-PARTY-NOTICES.txt) にまとめています。
 
@@ -72,4 +81,4 @@ yarn tiles      # PLATEAU のタイルを自前のストレージに複製する
 
 ## ライセンス
 
-ソースコードは [MIT](LICENSE) です。`public/data/` のファイルは OpenStreetMap から派生したデータで、こちらは [ODbL 1.0](public/data/LICENSE.txt) です。
+ソースコードは [MIT](LICENSE) です。`public/data/ground.json` と `public/data/parks.json` は OpenStreetMap から派生したデータで、こちらは [ODbL 1.0](public/data/LICENSE.txt) です。

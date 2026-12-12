@@ -16,8 +16,12 @@ Tokyo Night Flight flies a camera over central Tokyo at night, in your browser. 
 
 - LOD2 buildings for the 23 special wards, re-shaded with procedural lit windows and red obstruction lights on the tall ones.
 - Lamp-lit roads, traffic, track, station platforms and trains, drawn from OpenStreetMap geometry.
+- On 12 commuter rail sections, trains wear line-specific stripes and pause at mapped stops for about 15 seconds.
+- On eight mapped sections of the Tokaido and Tohoku Shinkansen, streamlined trains run at different speeds. At Tokyo and Shinagawa, they stop for about 20 seconds where the full train fits on the mapped track. Speeds, stop times and train lengths are illustrative.
 - The bay and rivers reflect the scene, and waves stretch each light into a vertical streak.
 - An open steel-frame Tokyo Tower, Tokyo Skytree's lighting themes, and Rainbow Bridge.
+- Tokyo Skytree follows a three-minute animation based on the [official lighting designs](https://www.tokyo-skytree.jp/about/design/lighting/). The demo rotates full themes daily in Japan time, including overnight, and approximates the sunset show by month. Use `?skytree=auto` to follow the quieter birthstone display from midnight to 06:00 JST. Special events are omitted.
+  Append `?at=0.605&paused&skytree=iki` to the page URL to hold the camera while the lights move. Replace `iki` with `miyabi`, `nobori`, `opening` or `late` to preview the other shows.
 - One sun altitude drives all lighting. By day the ground is aerial photography.
 - Cloud, cirrus, moon and stars, with bloom and tone mapping on top.
 
@@ -39,13 +43,14 @@ The [demo](https://tokyo-nightflight.libraz.net/) needs nothing installed. To ru
 yarn install
 yarn dev        # http://localhost:5173
 yarn build      # static site in dist/
-yarn data       # regenerate public/data/ from OpenStreetMap tiles
+yarn data       # regenerate roads, water and parks from OpenStreetMap
+node scripts/park-relief.ts  # regenerate park shading from GSI elevation tiles
 yarn tiles      # mirror the PLATEAU tiles to storage of your own
 ```
 
 `yarn data` is only needed to change the area or pick up newer map data. The generated files are committed, because the street-level rendering is tuned against that snapshot.
 
-The page does not load buildings from PLATEAU directly. `yarn tiles` downloads the tilesets once, scales their textures down to the size the page draws them at, gzips them, and uploads the result with rclone; `src/datasets.ts` points at that copy. Run it only to host a copy of your own, and see the header of `scripts/mirror-tiles.ts` for the steps.
+The page does not load buildings from PLATEAU directly. `yarn tiles` downloads the tilesets once, repacks them into what the page needs (geometry re-encoded with shared vertices, textures scaled down to the size they are drawn at, attributes the page never reads dropped), gzips them, and uploads the result with rclone; `src/datasets.ts` points at that copy. Run it only to host a copy of your own, and see the header of `scripts/mirror-tiles.ts` for the steps.
 
 | Input        | Action                |
 | ------------ | --------------------- |
@@ -56,15 +61,19 @@ The page does not load buildings from PLATEAU directly. `yarn tiles` downloads t
 | T            | Switch day and night  |
 | H            | Hide or show the text |
 
+Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the flight; where the browser blocks sound until the page is used, it starts on the first click, tap or key press. The track was generated with Suno and normalized to −23 LUFS with libsonare.
+
 The menu button in the corner lists these controls and the data credits, and switches language. Text is English or Japanese, following the browser; `?lang=ja` or `?lang=en` in the URL picks one.
 
 ## Data and credits
 
-| What                      | Source                                                                                                                                                                                  | Terms                                                                                                             |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Buildings, bridges        | [PLATEAU](https://www.mlit.go.jp/plateau/), Ministry of Land, Infrastructure, Transport and Tourism                                                                                     | PLATEAU site policy (CC BY 4.0 compatible). Modified: textures scaled down, re-shaded here. Served from a mirror. |
-| Roads, rail, water, parks | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [OpenFreeMap](https://openfreemap.org) tiles in the © [OpenMapTiles](https://www.openmaptiles.org/) schema | ODbL 1.0. Stored in `public/data/`.                                                                               |
-| Aerial photographs        | [GSI Tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan                                                                                 | GSI terms, attribution required. Loaded at run time.                                                              |
+| What                      | Source                                                                                                                                                                                  | Terms                                                                                                              |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Buildings, bridges        | [PLATEAU](https://www.mlit.go.jp/plateau/), Ministry of Land, Infrastructure, Transport and Tourism                                                                                     | PLATEAU site policy (CC BY 4.0 compatible). Modified: repacked for delivery, re-shaded here. Served from a mirror. |
+| Roads, rail, water, parks | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [OpenFreeMap](https://openfreemap.org) tiles in the © [OpenMapTiles](https://www.openmaptiles.org/) schema | ODbL 1.0. Stored in `public/data/`.                                                                                |
+| Shinkansen track matches  | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [BBBike’s Tokyo extract](https://download.bbbike.org/osm/bbbike/Tokyo/)                                    | ODbL 1.0. Track table in `src/shinkansen.ts`.                                                                      |
+| Park shading              | Processed [GSI elevation tiles](https://maps.gsi.go.jp/development/ichiran.html#dem), Geospatial Information Authority of Japan                                                         | Stored in `public/data/park-relief.json`.                                                                          |
+| Aerial photographs        | [GSI Tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan                                                                                 | GSI terms, attribution required. Loaded at run time.                                                               |
 
 Bundled software is listed in [`public/THIRD-PARTY-NOTICES.txt`](public/THIRD-PARTY-NOTICES.txt).
 
@@ -72,4 +81,4 @@ This project is not affiliated with the operators of Tokyo Tower or Tokyo Skytre
 
 ## License
 
-[MIT](LICENSE) for the source code. The files in `public/data/` are derived from OpenStreetMap and are under the [ODbL 1.0](public/data/LICENSE.txt) instead.
+[MIT](LICENSE) for the source code. `public/data/ground.json` and `public/data/parks.json` are derived from OpenStreetMap and are under the [ODbL 1.0](public/data/LICENSE.txt) instead.
