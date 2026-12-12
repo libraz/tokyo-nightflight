@@ -17,7 +17,7 @@ import {
   HASH_GLSL,
 } from './shader-chunks.ts';
 
-const TILE_URL = 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg';
+const TILE_ROOT = 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto';
 const MIN_ZOOM = 11;
 const MAX_ZOOM = 17;
 /** Tiles kept on each side of the centre tile of a level. */
@@ -64,6 +64,8 @@ void main() {
 
 interface Tile {
   zoom: number;
+  x: number;
+  y: number;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null;
   texture: THREE.Texture | null;
   requested: boolean;
@@ -141,11 +143,13 @@ export class Imagery {
     for (const [zoom, cx, cy] of blocks) {
       for (let dy = -BLOCK_RADIUS; dy <= BLOCK_RADIUS; dy++) {
         for (let dx = -BLOCK_RADIUS; dx <= BLOCK_RADIUS; dx++) {
-          const key = `${zoom}/${cx + dx}/${cy + dy}`;
+          const x = cx + dx;
+          const y = cy + dy;
+          const key = `${zoom}/${x}/${y}`;
           wanted.add(key);
           let tile = this.tiles.get(key);
           if (!tile) {
-            tile = { zoom, mesh: null, texture: null, requested: false };
+            tile = { zoom, x, y, mesh: null, texture: null, requested: false };
             this.tiles.set(key, tile);
           }
           if (!tile.requested) this.queue.push(key);
@@ -166,10 +170,8 @@ export class Imagery {
       if (!tile || tile.requested) continue;
       tile.requested = true;
       this.requests++;
-      const [zoom, x, y] = key.split('/').map(Number);
-      const url = TILE_URL.replace('{z}', `${zoom}`).replace('{x}', `${x}`).replace('{y}', `${y}`);
       this.loader.load(
-        url,
+        `${TILE_ROOT}/${key}.jpg`,
         (texture) => {
           this.requests--;
           // The block may have moved on while the image was in flight.
@@ -177,7 +179,7 @@ export class Imagery {
             texture.dispose();
             return;
           }
-          this.show(tile, texture, zoom, x, y);
+          this.show(tile, texture);
         },
         undefined,
         // No photograph at this zoom here; the coarser level underneath shows instead.
@@ -188,7 +190,8 @@ export class Imagery {
     }
   }
 
-  private show(tile: Tile, texture: THREE.Texture, zoom: number, x: number, y: number): void {
+  private show(tile: Tile, texture: THREE.Texture): void {
+    const { zoom, x, y } = tile;
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = Math.min(this.anisotropy, MAX_ANISOTROPY);
     tile.texture = texture;
