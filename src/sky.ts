@@ -205,7 +205,9 @@ export class Sky {
   /** Refreshes the cloud panorama when it is due. Call once per frame. */
   update(renderer: THREE.WebGLRenderer, force = false): void {
     if (force) this.frame = 0;
-    if (this.frame++ % BAKE_INTERVAL !== 0) return;
+    const frame = this.frame++;
+    // After the initial bake, use odd frames between the water reflection passes.
+    if (frame !== 0 && frame % BAKE_INTERVAL !== BAKE_INTERVAL - 1) return;
     renderer.setRenderTarget(this.panorama);
     renderer.render(this.bakeScene, this.bakeCamera);
     renderer.setRenderTarget(null);

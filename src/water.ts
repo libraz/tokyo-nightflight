@@ -157,26 +157,57 @@ void main() {
   if (uMirror > 0.5) {
     vec4 clip = uReflectionMatrix * vec4(vPos.x, 0.0, vPos.z, 1.0);
     vec2 uv = clip.xy / clip.w;
-    uv += vec2(across * 2.0 * grazing / uFov.x, along * 2.0 / uFov.y);
+    // Project the tangent of the reflected ray into the mirror image. Unlike
+    // screen vertical this follows the plane of incidence as the aircraft banks.
+    vec2 rise = vec2(0.0, 1.0 / uFov.y);
+    vec2 blurAxis = rise;
+    vec2 side = vec2(1.0 / uFov.x, 0.0);
+    if (uNightSky > 0.0) {
+      vec3 tangent = vec3(-forward.x * view.y, length(view.xz), -forward.y * view.y);
+      vec4 upRay = uReflectionMatrix * vec4(tangent, 0.0);
+      vec4 sideRay = uReflectionMatrix * vec4(forward.y, 0.0, -forward.x, 0.0);
+      vec2 projected = (upRay.xy - uv * upRay.w) * (dist / clip.w);
+      // The mirror camera is upside down. A symmetric blur has no sign;
+      // align its axes before interpolating so it never collapses at dusk.
+      blurAxis = mix(rise, projected.y < 0.0 ? -projected : projected, uNightSky);
+      rise = mix(rise, projected, uNightSky);
+      side = mix(side, (sideRay.xy - uv * sideRay.w) * (dist / clip.w), uNightSky);
+    }
+    uv += 2.0 * (rise * along + side * across * grazing);
 
     // Unresolved waves smear the mirror image along the plane of incidence.
-    float spread = 2.0 * roughness / uFov.y;
-    float spacing = 2.0 * spread * float(textureSize(uReflection, 0).y) / float(TAPS);
+    vec2 spread = blurAxis * roughness * (2.0 + 0.55 * uNightSky);
+    float spacing = 2.0 * length(spread * vec2(textureSize(uReflection, 0))) / float(TAPS);
     float lod = clamp(log2(max(spacing, 1.0)) - 0.5, 0.0, 4.0);
     // The same fine ripple patch breaks up a whole stretch of reflected light.
     float ripple = valueNoise(vPos.xz / 8.0 + vec2(uTime * 0.24, 0.0)) - 0.5;
-    uv.y += ripple * roughness * (1.0 - smoothstep(3.0, 12.0, footprint));
-    float jitter = hash21(gl_FragCoord.xy) - 0.5;
+    uv += rise * (ripple * roughness * uFov.y * (1.0 - smoothstep(3.0, 12.0, footprint)));
+    float jitter = (hash21(gl_FragCoord.xy) - 0.5) * (1.0 - 0.45 * uNightSky);
+    // Short crests moving through a light path break its reflection into
+    // bright fragments. Filter the crests away when they become subpixel.
+    float crest = 0.0;
+    if (uNightSky > 0.0 && footprint < 8.0) {
+      vec2 wind = vec2(0.87, 0.49);
+      vec2 windUV = vec2(dot(vPos.xz, wind), dot(vPos.xz, vec2(-wind.y, wind.x)));
+      crest = (valueNoise(windUV / vec2(2.8, 9.0) + vec2(uTime * 0.68, 0.0)) - 0.5)
+        * (1.0 - smoothstep(1.0, 8.0, footprint)) * uNightSky;
+      uv += spread * (0.36 * crest);
+    }
     mirror = vec3(0.0);
     float weightSum = 0.0;
     for (int i = 0; i < TAPS; i++) {
       float t = (float(i) + 0.5 + jitter) / float(TAPS) * 2.0 - 1.0;
       float w = exp(-3.5 * t * t);
-      vec2 tap = uv + vec2(0.0, t * spread);
-      mirror += textureLod(uReflection, clamp(tap, 0.001, 0.999), lod).rgb * w;
+      vec2 tap = uv + t * spread;
+      // A bright lamp at the edge must not repeat along the entire streak.
+      vec2 margin = min(tap, 1.0 - tap);
+      float coverage = mix(1.0, smoothstep(0.0, 0.012, min(margin.x, margin.y)), uNightSky);
+      mirror += textureLod(uReflection, clamp(tap, 0.001, 0.999), lod).rgb * (w * coverage);
       weightSum += w;
     }
     mirror /= weightSum;
+    float glint = smoothstep(0.024, 0.16, max(mirror.r, max(mirror.g, mirror.b)));
+    mirror *= 1.0 + glint * (uNightSky * 0.34 + crest * 1.25);
   } else {
     // Too little water in view to be worth a mirrored render: reflect open sky.
     vec3 r = reflect(-view, n);
@@ -331,11 +362,15 @@ function quayLights(data: WaterData, uniforms: SharedUniforms): THREE.Points | n
         float district = valueNoise(position.xz / 290.0);
         float strength = smoothstep(0.25,0.70,district);
         vec3 bulb = mix(vec3(0.55,0.72,1.0),vec3(1.0,0.46,0.11),smoothstep(0.54,0.63,valueNoise(position.xz / 530.0)));
+        // Groups of cooler work lights break up the longer sodium-lit quays.
+        float workLights = smoothstep(0.64, 0.84, valueNoise(position.xz / 125.0 + 7.8));
+        bulb = mix(bulb, vec3(0.59, 1.0, 0.78), workLights * 0.84);
         // Give the subpixel source a footprint in the half-resolution mirror.
         float mirror = float(cameraPosition.y < 0.0);
-        gl_PointSize = clamp(px,2.0,7.0) + mirror * 1.5;
+        float reflected = mirror * uLights;
+        gl_PointSize = clamp(px,2.0,7.0) + mirror * 1.5 + reflected * 0.8;
         vLamp = bulb * strength * uLights * lightFog(dist) * min(1.0,px*px)
-          * (1.2 + 2.8*hash21(position.xz));
+          * (1.2 + 2.8*hash21(position.xz)) * (1.0 + reflected * 0.94);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -366,6 +401,7 @@ export class Water {
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), CELL_SIZE * 0.75);
   private readonly hiddenVisibility: boolean[] = [];
   private frame = 0;
+  private refresh = false;
 
   constructor(data: WaterData, uniforms: SharedUniforms) {
     this.target = new THREE.WebGLRenderTarget(4, 4, {
@@ -434,30 +470,36 @@ export class Water {
     }
   }
 
-  /** Rough share of the view that is water, from the solid angle of each cell in sight. */
-  private viewShare(camera: THREE.PerspectiveCamera, reach: number): number {
+  /** Whether the water in view covers enough solid angle to merit a mirrored render. */
+  private hasVisibleWater(camera: THREE.PerspectiveCamera, reach: number): boolean {
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewProjection);
     const { x, y, z } = camera.position;
     const cells = this.cells;
+    const reachSquared = reach * reach;
+    const ySquared = y * y;
+    const halfY = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const halfX = Math.atan(Math.tan(halfY) * camera.aspect);
+    const viewSolidAngle = 4 * Math.asin(Math.sin(halfX) * Math.sin(halfY));
     let solidAngle = 0;
     for (let i = 0; i < cells.length; i += 3) {
       const dx = cells[i] - x;
       const dz = cells[i + 1] - z;
-      const d2 = dx * dx + dz * dz + y * y;
-      if (d2 > reach * reach) continue;
+      const d2 = dx * dx + dz * dz + ySquared;
+      if (d2 > reachSquared) continue;
       this.sphere.center.set(cells[i], 0, cells[i + 1]);
       if (!this.frustum.intersectsSphere(this.sphere)) continue;
       solidAngle += (cells[i + 2] * y) / (d2 * Math.sqrt(d2));
+      // Every visible cell contributes positively above the water plane, so once
+      // the existing threshold is crossed, the remaining cells cannot undo it.
+      if (y > 0 && solidAngle / viewSolidAngle > MIN_VIEW_SHARE) return true;
     }
-    const halfY = THREE.MathUtils.degToRad(camera.fov) / 2;
-    const halfX = Math.atan(Math.tan(halfY) * camera.aspect);
-    return solidAngle / (4 * Math.asin(Math.sin(halfX) * Math.sin(halfY)));
+    return solidAngle / viewSolidAngle > MIN_VIEW_SHARE;
   }
 
   setSize(width: number, height: number): void {
-    // A resized target has no previous image to reuse on the skipped frame.
-    this.frame = 0;
+    // Refresh once after resizing without shifting the regular frame cadence.
+    this.refresh = true;
     this.target.setSize(
       Math.max(4, Math.round(width * REFLECTION_SCALE)),
       Math.max(4, Math.round(height * REFLECTION_SCALE)),
@@ -479,8 +521,11 @@ export class Water {
     force = false,
   ): void {
     if (force) this.frame = 0;
-    if (this.frame++ % REFLECTION_INTERVAL !== 0) return;
-    const inView = this.viewShare(camera, reach) > MIN_VIEW_SHARE;
+    const scheduled = this.frame++ % REFLECTION_INTERVAL === 0;
+    const refresh = this.refresh;
+    this.refresh = false;
+    if (!scheduled && !refresh) return;
+    const inView = this.hasVisibleWater(camera, reach);
     this.material.uniforms.uMirror.value = inView ? 1 : 0;
     if (!inView) return;
     const hidden = getHidden();
