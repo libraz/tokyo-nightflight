@@ -10,6 +10,7 @@ import { ATMOSPHERE_GLSL } from './shader-chunks.ts';
 
 const HEIGHT = 333;
 const ORIENTATION = THREE.MathUtils.degToRad(-12.5);
+const CORNER_ANGLES = [0, 1, 2, 3].map((i) => ORIENTATION + (i * Math.PI) / 2);
 const FOOT_HEIGHT = 4;
 const FOOT_RADIUS = 60;
 const PLINTH_CENTRE = FOOT_RADIUS - 2;
@@ -25,7 +26,7 @@ function pointAt(radius: number, angle: number, y: number): THREE.Vector3 {
 
 /** A square footprint with clipped corners, extruded vertically in tower space. */
 function chamferedPrism(radius: number, height: number, y: number): THREE.BufferGeometry {
-  const corners = [0, 1, 2, 3].map((i) => pointAt(radius, ORIENTATION + (i * Math.PI) / 2, 0));
+  const corners = CORNER_ANGLES.map((angle) => pointAt(radius, angle, 0));
   const outline = new THREE.Shape();
   const cut = CORNER_CUT;
   const points = corners.flatMap((corner, i) => {
@@ -95,20 +96,19 @@ function addBeam(
 }
 
 function addSquareRing(beamSets: Beam[][], y: number, radius: number, member: number): void {
-  const corners = [0, 1, 2, 3].map((i) => pointAt(radius, ORIENTATION + (i * Math.PI) / 2, y));
+  const corners = CORNER_ANGLES.map((angle) => pointAt(radius, angle, y));
   for (let i = 0; i < 4; i++)
     addBeam(beamSets, member, corners[i], corners[(i + 1) % 4], member === 0 ? 0.55 : 0.25);
 }
 
 function buildFrame(beamSets: Beam[][]): void {
-  const angles = [0, 1, 2, 3].map((i) => ORIENTATION + (i * Math.PI) / 2);
   const ys = [FOOT_HEIGHT];
   for (let y = 10; y <= 250; y += 10) ys.push(y);
   ys.push(258);
 
   // Each leg stands on three shoes. The two inner chords converge toward
   // the deck, with diagonal ties on all three faces of the truss.
-  for (const angle of angles) {
+  for (const angle of CORNER_ANGLES) {
     const crossSection = (y: number) => {
       const r = towerRadius(y);
       const width = THREE.MathUtils.lerp(5.1, 1.15, (y - FOOT_HEIGHT) / (140 - FOOT_HEIGHT));
@@ -152,10 +152,10 @@ function buildFrame(beamSets: Beam[][]): void {
     addSquareRing(beamSets, y0, r0, 1);
     if (i === ys.length - 2) addSquareRing(beamSets, y1, r1, 1);
     for (let side = 0; side < 4; side++) {
-      const a0 = pointAt(r0, angles[side], y0);
-      const b0 = pointAt(r0, angles[(side + 1) % 4], y0);
-      const a1 = pointAt(r1, angles[side], y1);
-      const b1 = pointAt(r1, angles[(side + 1) % 4], y1);
+      const a0 = pointAt(r0, CORNER_ANGLES[side], y0);
+      const b0 = pointAt(r0, CORNER_ANGLES[(side + 1) % 4], y0);
+      const a1 = pointAt(r1, CORNER_ANGLES[side], y1);
+      const b1 = pointAt(r1, CORNER_ANGLES[(side + 1) % 4], y1);
       const mid0 = a0.clone().lerp(b0, 0.5);
       const mid1 = a1.clone().lerp(b1, 0.5);
       addBeam(beamSets, 1, a0, mid1, 0.29);
@@ -168,8 +168,8 @@ function buildFrame(beamSets: Beam[][]): void {
 
   // Curved lower chords span the open bays below the first horizontal ring.
   for (let side = 0; side < 4; side++) {
-    const a = angles[side];
-    const b = angles[(side + 1) % 4];
+    const a = CORNER_ANGLES[side];
+    const b = CORNER_ANGLES[(side + 1) % 4];
     const section = (t: number, y: number) =>
       pointAt(towerRadius(y), a, y).lerp(pointAt(towerRadius(y), b, y), t);
     let previous = section(0, 10);
@@ -189,9 +189,9 @@ function buildFrame(beamSets: Beam[][]): void {
     const r = towerRadius(y);
     const inset = y < 80 ? 4.2 : 1.3;
     for (let i = 0; i < 4; i++) {
-      const p = pointAt(r - inset, angles[i], y);
-      const q = pointAt(r - inset, angles[(i + 1) % 4], y);
-      addBeam(beamSets, 2, p, pointAt(r, angles[i], y), 0.21);
+      const p = pointAt(r - inset, CORNER_ANGLES[i], y);
+      const q = pointAt(r - inset, CORNER_ANGLES[(i + 1) % 4], y);
+      addBeam(beamSets, 2, p, pointAt(r, CORNER_ANGLES[i], y), 0.21);
       addBeam(beamSets, 2, p, q, y < 80 ? 0.21 : 0.12);
     }
   }
@@ -445,8 +445,7 @@ export function createTokyoTower(uniforms: SharedUniforms): THREE.Group {
     [230, 242.5, 8.5],
   ]) {
     const bearing = radius * (1 - CORNER_CUT) - 0.5;
-    for (let i = 0; i < 4; i++) {
-      const angle = ORIENTATION + (i * Math.PI) / 2;
+    for (const angle of CORNER_ANGLES) {
       const start = pointAt(towerRadius(ringY), angle, ringY);
       const end = pointAt(bearing, angle, deckY);
       addBeam(beams, 0, start, end, 0.58);
@@ -492,8 +491,7 @@ export function createTokyoTower(uniforms: SharedUniforms): THREE.Group {
   group.add(antennaMesh);
 
   const base = [chamferedPrism(PODIUM_RADIUS, 11, 0), chamferedPrism(36, 5, 11)];
-  for (let i = 0; i < 4; i++) {
-    const angle = ORIENTATION + (i * Math.PI) / 2;
+  for (const angle of CORNER_ANGLES) {
     const p = pointAt(PLINTH_CENTRE, angle, 0);
     base.push(
       new THREE.BoxGeometry(14, 3, 14).toNonIndexed().rotateY(-angle).translate(p.x, 1.5, p.z),
@@ -528,8 +526,8 @@ export function createTokyoTower(uniforms: SharedUniforms): THREE.Group {
     [258, 2.8, 0.52],
     [300, 1.42, 0.46],
   ]) {
-    for (let i = 0; i < 4; i++) {
-      const p = pointAt(radius, ORIENTATION + (i * Math.PI) / 2, height);
+    for (const angle of CORNER_ANGLES) {
+      const p = pointAt(radius, angle, height);
       beacons.push(new THREE.SphereGeometry(size, 7, 5).translate(p.x, p.y, p.z));
     }
   }
