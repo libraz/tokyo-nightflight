@@ -166,6 +166,12 @@ window.addEventListener('keydown', (event) => {
 
 const timer = new THREE.Timer();
 timer.connect(document);
+// Upload newly visible meshes with the same HDR shaders while the card covers
+// the canvas. The full-size pipeline runs once initially and once with ground.
+const warmTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
+let warmedGround: Ground | null | undefined;
+let warmedVersion = -1;
+let warmedChildren = -1;
 let nextStartupRender = 0;
 let revealed = false;
 let sampleStart = 0;
@@ -217,6 +223,7 @@ renderer.setAnimationLoop(() => {
     // Give an active stream more time, but never wait forever for a stalled source.
     const stalled = elapsed >= STARTUP_TIMEOUT && elapsed - lastTileChange >= STARTUP_STALL_SECONDS;
     if (stability >= 1 || stalled || elapsed >= STARTUP_LIMIT) {
+      warmTarget.dispose();
       revealed = true;
       hud.reveal();
       sampleStart = elapsed;
@@ -225,6 +232,23 @@ renderer.setAnimationLoop(() => {
       // the progress bar at full rate, but only warm the GPU periodically.
       if (elapsed < nextStartupRender) return;
       nextStartupRender = elapsed + STARTUP_RENDER_INTERVAL;
+      const children = scene.children.length + (imagery?.group.children.length ?? 0);
+      const fullWarmup = warmedGround !== ground;
+      if (!fullWarmup && warmedVersion === startupVisibilityVersion && warmedChildren === children)
+        return;
+      warmedGround = ground;
+      warmedVersion = startupVisibilityVersion;
+      warmedChildren = children;
+      if (!fullWarmup) {
+        const previous = renderer.getRenderTarget();
+        try {
+          renderer.setRenderTarget(warmTarget);
+          renderer.render(scene, camera);
+        } finally {
+          renderer.setRenderTarget(previous);
+        }
+        return;
+      }
     }
   }
 
@@ -250,7 +274,9 @@ renderer.setAnimationLoop(() => {
     }
   }
 
-  sky.update(renderer, starting && revealed);
+  const refresh = revealed && (starting || warmedGround !== ground);
+  warmedGround = ground;
+  sky.update(renderer, refresh);
   if (ground) {
     ground.roads.visible = uniforms.uLights.value > 0;
     ground.water.renderReflection(
@@ -260,7 +286,7 @@ renderer.setAnimationLoop(() => {
       sky.dome,
       reflectionExclusions,
       1.5 / uniforms.uFogDensity.value,
-      starting && revealed,
+      refresh,
     );
     // Do not retain unloaded tile scenes while flying inland.
     hiddenInMirror.length = 0;
