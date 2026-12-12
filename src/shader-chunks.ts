@@ -85,6 +85,17 @@ vec3 hazeColor(vec3 worldPos) {
 }
 `;
 
+/** Lamp hues are also used in the traffic vertex shader, without the street map. */
+export const STREET_COLOR_GLSL = /* glsl */ `
+const vec3 SODIUM = vec3(1.0, 0.47, 0.12);
+const vec3 WARM_LED = vec3(1.0, 0.84, 0.65);
+
+// Sodium orange shading into warm LED from one neighbourhood to the next.
+vec3 streetLampColor(vec2 p) {
+  return mix(SODIUM, WARM_LED, smoothstep(0.35, 0.65, valueNoise(p / 520.0 + 31.0)));
+}
+`;
+
 /** Street lighting shared by the road surface and the walls it spills onto; needs `HASH_GLSL`. */
 export const STREET_GLSL = /* glsl */ `
 uniform sampler2D uStreetMap;
@@ -101,36 +112,12 @@ vec3 districtLight(vec3 street) {
   return street.g * vec3(1.0, 0.65, 0.29) + street.b * vec3(0.47, 0.58, 1.0);
 }
 
-const vec3 SODIUM = vec3(1.0, 0.47, 0.12);
-const vec3 WARM_LED = vec3(1.0, 0.84, 0.65);
-
-// Sodium orange shading into warm LED from one neighbourhood to the next.
-vec3 streetLampColor(vec2 p) {
-  return mix(SODIUM, WARM_LED, smoothstep(0.35, 0.65, valueNoise(p / 520.0 + 31.0)));
-}
+${STREET_COLOR_GLSL}
 `;
 
 /** Unlit ground and the lamps of the metropolis beyond the mapped streets. */
 export const GROUND_GLSL = /* glsl */ `
 uniform vec4 uDetailBounds;
-
-// A world-anchored point cluster. The Gaussian keeps each lamp the same energy
-// as its footprint grows, then resolves to the cluster's local average once the
-// pixel covers several cells. This avoids flickering and empty bands at the horizon.
-float lampGrid(vec2 p, float cellSize, float probability, float seed, vec2 footprint, mat2 axes) {
-  vec2 g = p / cellSize;
-  vec2 cell = floor(g);
-  vec2 lamp = 0.2 + 0.6 * vec2(hash21(cell + seed + 7.1), hash21(cell + seed + 3.7));
-  vec2 radius = max(vec2(1.6), footprint * 0.46);
-  vec2 d = ((fract(g) - lamp) * cellSize) * axes;
-  float spot = exp(-0.5 * dot(d / radius, d / radius))
-    / max(6.28318 * radius.x * radius.y, 1.0);
-  float level = hash21(cell * 1.3 + seed);
-  float energy = cellSize * cellSize * 0.025 * (0.55 + 0.9 * level);
-  float point = step(1.0 - probability, hash21(cell + seed)) * spot * energy;
-  float mean = probability * 0.025;
-  return mix(point, mean, smoothstep(0.52, 1.35, max(footprint.x, footprint.y) / cellSize));
-}
 
 // Blend across the limits of the road data. Beyond the water mesh, reserve
 // the broad expanse of Tokyo Bay between the two distant shores (metres).
@@ -150,15 +137,33 @@ vec3 outskirtLamps(vec2 p) {
   float outskirts = (1.0 - inside.x * inside.y) * (1.0 - bay);
   if (outskirts <= 0.0) return vec3(0.0);
   float urban = smoothstep(0.30, 0.62, fbm(p / 4200.0 + 13.0)) * (0.45 + 0.55 * fbm(p / 900.0));
+  urban = 0.24 + 0.76 * urban;
   urban *= 1.0 - smoothstep(26000.0, 52000.0, length(p)) * 0.75;
   float span = max(footprint.x, footprint.y);
-  float near = span < 48.0 ? lampGrid(p, 34.0, 0.55 * urban, 1.0, footprint, axes) : 0.0;
-  float mid = span > 21.0 && span < 143.0 ? lampGrid(p, 95.0, 0.6 * urban, 2.0, footprint, axes) : 0.0;
-  float far = span > 66.0 ? lampGrid(p, 220.0, 0.7 * urban, 3.0, footprint, axes) : 0.0;
-  float lamps = mix(mix(near, mid, smoothstep(21.0, 48.0, span)),
-    far, smoothstep(66.0, 143.0, span));
-  float hue = mix(hash21(floor(p / 110.0) + 5.0), 0.62, smoothstep(55.0, 165.0, span));
-  vec3 lampColor = mix(vec3(1.0, 0.64, 0.32), vec3(0.68, 0.80, 1.0), hue);
-  return lampColor * (lamps * 2.2 + urban * 0.004) * outskirts * uLights;
+  // Broad, rotated noise fields form neighborhoods instead of isolated lamps.
+  // The stretched first field makes warm arterial chains through larger blocks.
+  mat2 turn45 = mat2(0.819, 0.574, -0.574, 0.819);
+  mat2 turn120 = mat2(0.454, -0.891, 0.891, 0.454);
+  mat2 turn310 = mat2(-0.809, -0.588, 0.588, -0.809);
+  float arterialField = valueNoise(turn45 * (p / 45.0) * vec2(0.42, 1.28) + vec2(4.3, 17.1));
+  float blockField = valueNoise(turn120 * (p / 120.0) + vec2(23.7, 5.2));
+  float districtField = valueNoise(turn310 * (p / 310.0) + vec2(11.9, 31.4));
+  float arterial = smoothstep(0.47, 0.72, arterialField);
+  float blocks = smoothstep(0.39, 0.70, blockField);
+  float districts = smoothstep(0.36, 0.68, districtField);
+
+  // Replace detail with each field's expected coverage as a grazing pixel
+  // crosses its scale. The 310 m neighborhoods remain visible from far away.
+  arterial = mix(arterial, 0.30, smoothstep(24.0, 68.0, span));
+  blocks = mix(blocks, 0.39, smoothstep(70.0, 180.0, span));
+  districts = mix(districts, 0.44, smoothstep(180.0, 440.0, span));
+
+  // Keep a dim floor beneath the separate point lights. At the horizon a
+  // single pixel covers many blocks, so colour must converge with brightness.
+  vec3 warm = vec3(1.0, 0.55, 0.31);
+  vec3 cool = mix(vec3(0.56, 0.70, 1.0), vec3(0.80, 0.88, 1.0), districts);
+  vec3 neighborhood = cool * (0.004 + blocks * 0.023 + districts * 0.038)
+    + warm * (arterial * 0.042 + blocks * 0.004);
+  return neighborhood * urban * outskirts * uLights;
 }
 `;
