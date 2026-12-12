@@ -1,0 +1,69 @@
+# ![東京夜間飛行 — Tokyo Night Flight](docs/images/tokyo-night-flight.jpg)
+
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Data license](https://img.shields.io/badge/data-ODbL--1.0-blue)](public/data/LICENSE.txt)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-blue?logo=typescript)](https://www.typescriptlang.org/)
+[![three.js](https://img.shields.io/badge/three.js-r187-black?logo=three.js)](https://threejs.org/)
+
+Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空をブラウザの中で飛ぶデモです。three.js で描く静的なページです。建物は国土交通省の 3D 都市モデル PLATEAU を実行時に読み込んだ実在のもので、お台場から東京タワー、渋谷、新宿、皇居、東京スカイツリーを巡って元の場所へ戻ります。
+
+> Astra 6.3 の試験として作った実験作です。建物の読み込み元である PLATEAU 配信サービスも試験運用で、提供期間やサービスレベルは保証されていません。予告なく街が表示されなくなることがあります。
+
+## できること
+
+- 東京 23 区の LOD2 建物に、窓明かりと高層ビルの航空障害灯を描き足しています。
+- 街灯に照らされた道路、車の流れ、線路、駅のホーム、列車を OpenStreetMap の形状から描きます。
+- 東京湾と川が街を映し、波が光を縦に引き伸ばします。
+- 鉄骨を組んだ東京タワー、東京スカイツリーのライティング、レインボーブリッジがあります。
+- 太陽高度ひとつですべての光が決まります。昼の地面は航空写真です。
+- 雲、月、星を描き、ブルームとトーンマッピングをかけています。
+
+## スクリーンショット
+
+<p align="center">
+  <a href="docs/images/rainbow-bridge.jpg"><img src="docs/images/rainbow-bridge.jpg" width="49%" alt="月明かりの下、東京湾に架かるレインボーブリッジ"></a>
+  <a href="docs/images/tokyo-skytree.jpg"><img src="docs/images/tokyo-skytree.jpg" width="49%" alt="夜の街に青く浮かぶ東京スカイツリー"></a>
+  <br>
+  <a href="docs/images/shinjuku.jpg"><img src="docs/images/shinjuku.jpg" width="49%" alt="新宿の高層ビル街の夜景"></a>
+  <a href="docs/images/tokyo-tower-day.jpg"><img src="docs/images/tokyo-tower-day.jpg" width="49%" alt="昼の東京タワーと芝公園"></a>
+</p>
+
+## はじめに
+
+Node 24 と Yarn 4 を `mise.toml` で固定しています。
+
+```sh
+yarn install
+yarn dev        # http://localhost:5173
+yarn build      # dist/ に静的サイトを出力
+yarn data       # OpenStreetMap のタイルから public/data/ を作り直す
+```
+
+`yarn data` が必要なのは、範囲を変えるときと新しい地図データを取り込むときだけです。地上の描画はこのスナップショットに合わせて調整してあるので、生成済みのファイルをリポジトリに入れています。
+
+| 操作           | 動き                   |
+| -------------- | ---------------------- |
+| ドラッグ       | 見まわす               |
+| ダブルクリック | 視点を戻す             |
+| ホイール       | 速度を変える           |
+| スペース       | 一時停止               |
+| T              | 昼夜を切り替える       |
+| H              | 文字の表示を切り替える |
+
+右下のメニューボタンから、この操作一覧とデータの出典を確認でき、言語も切り替えられます。表示は英語と日本語で、ブラウザの言語設定に従います。URL に `?lang=ja` か `?lang=en` を付けると固定できます。
+
+## データと出典
+
+| 対象                   | 出典                                                                                                                                                                                         | 条件                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 建物、橋               | 国土交通省 [PLATEAU](https://www.mlit.go.jp/plateau/)                                                                                                                                        | PLATEAU サイトポリシー（CC BY 4.0 互換）。実行時に読み込み、加工して表示しています。 |
+| 道路、鉄道、水域、公園 | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors。[OpenFreeMap](https://openfreemap.org) のタイル（© [OpenMapTiles](https://www.openmaptiles.org/) スキーマ）から生成 | ODbL 1.0。`public/data/` に収録しています。                                          |
+| 航空写真               | 国土地理院 [地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)                                                                                                                   | 国土地理院コンテンツ利用規約（出典の明示）。実行時に読み込みます。                   |
+
+同梱しているソフトウェアは [`public/THIRD-PARTY-NOTICES.txt`](public/THIRD-PARTY-NOTICES.txt) にまとめています。
+
+このプロジェクトは、東京タワーおよび東京スカイツリーの運営者とは関係がありません。名称は経路上の場所を示すためだけに使っています。
+
+## ライセンス
+
+ソースコードは [MIT](LICENSE) です。`public/data/` のファイルは OpenStreetMap から派生したデータで、こちらは [ODbL 1.0](public/data/LICENSE.txt) です。
