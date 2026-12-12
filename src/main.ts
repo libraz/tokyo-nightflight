@@ -6,15 +6,22 @@
  */
 import * as THREE from 'three';
 import { City } from './city.ts';
+import { createDietOffices } from './diet-offices.ts';
 import { createUniforms, Environment } from './environment.ts';
+import { createFerrisWheels } from './ferris-wheel.ts';
 import { Flight } from './flight.ts';
 import { createGround, type Ground } from './ground.ts';
 import { Hud } from './hud.ts';
 import { Imagery } from './imagery.ts';
+import { createNationalDiet } from './national-diet.ts';
+import { createNationalStadium } from './national-stadium.ts';
 import { createPark } from './park.ts';
 import { createPost } from './post.ts';
 import { Sky } from './sky.ts';
+import { skytreeDemoMode } from './skytree-schedule.ts';
+import { createTokyoDome } from './tokyo-dome.ts';
 import { createTokyoTower } from './tokyo-tower.ts';
+import { MAIN_VIEW_LAYER } from './visibility.ts';
 import './style.css';
 
 const FOV = 55;
@@ -47,14 +54,25 @@ const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'h
 app.append(renderer.domElement);
 
 const camera = new THREE.PerspectiveCamera(FOV, window.innerWidth / window.innerHeight, 5, 90000);
+camera.layers.enable(MAIN_VIEW_LAYER);
 const scene = new THREE.Scene();
 const params = new URLSearchParams(window.location.search);
+const skytreePreview = params.get('skytree');
 
 const uniforms = createUniforms();
 const environment = new Environment(uniforms, params.get('time') === 'day');
 const sky = new Sky(uniforms);
 const city = new City(camera, uniforms, params.get('photos') !== 'off');
-scene.add(sky.dome, city.group, createTokyoTower(uniforms));
+scene.add(
+  sky.dome,
+  city.group,
+  createFerrisWheels(uniforms),
+  createTokyoDome(uniforms),
+  createTokyoTower(uniforms),
+  createNationalDiet(uniforms),
+  createDietOffices(uniforms),
+  createNationalStadium(uniforms),
+);
 
 let ground: Ground | null = null;
 let imagery: Imagery | null = null;
@@ -69,12 +87,17 @@ function reflectionExclusions(): THREE.Object3D[] {
 }
 
 // Park scenery can load independently of the road and reflection layers.
-fetch(`${import.meta.env.BASE_URL}data/parks.json`)
-  .then((response) => {
-    if (!response.ok) throw new Error(`Park data HTTP ${response.status}`);
-    return response.json();
-  })
-  .then((data) => scene.add(createPark(uniforms, data)))
+async function parkData(file: string, signal?: AbortSignal) {
+  const response = await fetch(`${import.meta.env.BASE_URL}data/${file}.json`, { signal });
+  if (!response.ok) throw new Error(`${file} HTTP ${response.status}`);
+  return response.json();
+}
+
+Promise.all([
+  parkData('parks'),
+  parkData('park-relief', AbortSignal.timeout?.(4000)).catch(() => undefined),
+])
+  .then(([data, relief]) => scene.add(createPark(uniforms, { ...data, relief })))
   .catch((error) => console.warn('Park scenery unavailable', error));
 
 createGround(uniforms)
@@ -86,6 +109,7 @@ createGround(uniforms)
       imagery.group,
       loaded.water.group,
       loaded.roads,
+      loaded.bridgeTruss,
       loaded.traffic,
       loaded.trains,
     );
@@ -191,6 +215,7 @@ renderer.setAnimationLoop(() => {
   uniforms.uTime.value = elapsed;
 
   environment.update(dt);
+  uniforms.uSkytree.value.x = skytreeDemoMode(uniforms.uSkytree.value.x, skytreePreview);
   flight.update(revealed ? dt : 0, camera);
   camera.updateMatrixWorld();
   sky.dome.position.copy(camera.position);
@@ -276,7 +301,7 @@ renderer.setAnimationLoop(() => {
 
   const refresh = revealed && (starting || warmedGround !== ground);
   warmedGround = ground;
-  sky.update(renderer, refresh);
+  sky.update(renderer, refresh, camera);
   if (ground) {
     ground.roads.visible = uniforms.uLights.value > 0;
     ground.water.renderReflection(

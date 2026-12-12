@@ -73,7 +73,11 @@ vec3 skyGradient(vec3 dir) {
 // Surfaces dissolve into haze faster than light sources do.
 float surfaceFog(float dist) {
   float x = dist * uFogDensity;
-  return 1.0 - exp(-x * x);
+  // Lift dark silhouettes in the middle distance only after twilight.
+  // Keep nearby shadows and let the original curve take over at the horizon.
+  float night = smoothstep(0.16, 0.2079, -uSunDir.y);
+  float layer = smoothstep(0.06, 0.25, x) * (1.0 - smoothstep(0.45, 1.2, x));
+  return 1.0 - exp(-x * (x + 0.72 * night * layer));
 }
 float lightFog(float dist) {
   float x = dist * uFogDensity * 0.55;

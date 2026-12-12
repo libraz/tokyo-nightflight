@@ -3,7 +3,7 @@
  *
  * Each zoom level keeps a square block of tiles around a point ahead of the camera;
  * finer levels cover less ground and draw over coarser ones, so resolution follows
- * distance without any per-tile bookkeeping. Tiles blend in with daylight and are
+ * distance. Fully covered coarse tiles can be skipped in full daylight. Tiles are
  * neither fetched nor drawn at night.
  */
 import * as THREE from 'three';
@@ -24,6 +24,7 @@ const MAX_ZOOM = 17;
 const BLOCK_RADIUS = 3;
 /** How far ahead of the camera a block is centred, as a share of its width. */
 const LEAD = 0.3;
+const LEAD_DISTANCE = 40075017 * Math.cos((35.67 * Math.PI) / 180) * (2 * BLOCK_RADIUS + 1) * LEAD;
 const MAX_REQUESTS = 8;
 const MAX_ANISOTROPY = 8;
 /** Quads are subdivided so the Mercator grid follows the local projection. */
@@ -79,6 +80,21 @@ function tileLat(y: number, zoom: number): number {
   return (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** zoom))) * 180) / Math.PI;
 }
 
+function intersectsTile(this: THREE.Mesh, frustum: THREE.Frustum | THREE.FrustumArray): boolean {
+  if (!frustum.intersectsObject(this)) return false;
+  const box = this.geometry.boundingBox;
+  if (!box || !('planes' in frustum)) return true;
+  // The vertices are already in world space at y = 0. Only tighten the four
+  // side planes because the shader replaces projected depth with the far depth.
+  for (let i = 0; i < 4; i++) {
+    const { normal, constant } = frustum.planes[i];
+    const x = normal.x > 0 ? box.max.x : box.min.x;
+    const z = normal.z > 0 ? box.max.z : box.min.z;
+    if (normal.x * x + normal.z * z + constant < 0) return false;
+  }
+  return true;
+}
+
 export class Imagery {
   readonly group = new THREE.Group();
   private readonly tiles = new Map<string, Tile>();
@@ -86,14 +102,22 @@ export class Imagery {
   private readonly loader = new THREE.TextureLoader();
   private readonly index: THREE.BufferAttribute;
   private readonly forward = new THREE.Vector3();
-  private centres = '';
+  private readonly blocks: [number, number, number][] = Array.from(
+    { length: MAX_ZOOM - MIN_ZOOM + 1 },
+    (_, index) => [MIN_ZOOM + index, Number.NaN, Number.NaN],
+  );
   private requests = 0;
+  private coverageDirty = true;
+  private opaque = false;
 
-  constructor(
-    private readonly uniforms: SharedUniforms,
-    private readonly detailBounds: THREE.Vector4,
-    private readonly anisotropy: number,
-  ) {
+  private readonly uniforms: SharedUniforms;
+  private readonly detailBounds: THREE.Vector4;
+  private readonly anisotropy: number;
+
+  constructor(uniforms: SharedUniforms, detailBounds: THREE.Vector4, anisotropy: number) {
+    this.uniforms = uniforms;
+    this.detailBounds = detailBounds;
+    this.anisotropy = anisotropy;
     const index: number[] = [];
     const row = SEGMENTS + 1;
     for (let j = 0; j < SEGMENTS; j++) {
@@ -113,27 +137,49 @@ export class Imagery {
 
     camera.getWorldDirection(this.forward);
     const planar = Math.hypot(this.forward.x, this.forward.z) || 1;
-    const blocks: [number, number, number][] = [];
-    for (let zoom = MIN_ZOOM; zoom <= MAX_ZOOM; zoom++) {
-      const lead =
-        (40075017 * Math.cos((35.67 * Math.PI) / 180) * (2 * BLOCK_RADIUS + 1) * LEAD) / 2 ** zoom;
+    let centresChanged = false;
+    for (let i = 0; i < this.blocks.length; i++) {
+      const block = this.blocks[i];
+      const zoom = block[0];
+      const lead = LEAD_DISTANCE / 2 ** zoom;
       const east = camera.position.x + (this.forward.x / planar) * lead;
       const south = camera.position.z + (this.forward.z / planar) * lead;
       const [lon, lat] = unprojectLonLat(east, -south);
       const n = 2 ** zoom;
       const latRad = (lat * Math.PI) / 180;
-      blocks.push([
-        zoom,
-        Math.floor(((lon + 180) / 360) * n),
-        Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n),
-      ]);
+      const cx = Math.floor(((lon + 180) / 360) * n);
+      const cy = Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n);
+      if (block[1] !== cx || block[2] !== cy) centresChanged = true;
+      block[1] = cx;
+      block[2] = cy;
     }
-    const centres = blocks.join(';');
-    if (centres !== this.centres) {
-      this.centres = centres;
-      this.retarget(blocks);
+    if (centresChanged) {
+      this.retarget(this.blocks);
+      this.coverageDirty = true;
     }
     this.pump();
+    // During a fade every layer contributes to the blended result.
+    const opaque = this.uniforms.uDaylight.value === 1;
+    if (opaque !== this.opaque || (opaque && this.coverageDirty)) {
+      for (const tile of this.tiles.values()) {
+        if (tile.mesh) tile.mesh.visible = !opaque || !this.covered(tile);
+      }
+      this.opaque = opaque;
+      this.coverageDirty = false;
+    }
+  }
+
+  private covered({ zoom, x, y }: Tile): boolean {
+    if (zoom === MAX_ZOOM) return false;
+    // Projected tile edges at adjacent zooms are not identical straight lines.
+    // Require the four children plus a ring of neighbours to cover the seams.
+    const next = zoom + 1;
+    for (let j = 2 * y - 1; j <= 2 * y + 2; j++) {
+      for (let i = 2 * x - 1; i <= 2 * x + 2; i++) {
+        if (!this.tiles.get(`${next}/${i}/${j}`)?.mesh) return false;
+      }
+    }
+    return true;
   }
 
   private retarget(blocks: [number, number, number][]): void {
@@ -213,6 +259,7 @@ export class Imagery {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geometry.setIndex(this.index);
+    geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
 
     // Blended but kept in the opaque list, so it draws under the water and buildings.
@@ -231,8 +278,11 @@ export class Imagery {
       depthWrite: false,
     });
     tile.mesh = new THREE.Mesh(geometry, material);
+    tile.mesh.matrixAutoUpdate = false;
+    tile.mesh.intersectsFrustum = intersectsTile;
     tile.mesh.renderOrder = BACKGROUND_ORDER.imagery + zoom * 0.01;
     this.group.add(tile.mesh);
+    this.coverageDirty = true;
   }
 
   private release(tile: Tile): void {

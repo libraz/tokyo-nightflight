@@ -1,10 +1,13 @@
 /**
  * @file Builds `public/data/ground.json`: roads, rails, station platforms and water for
- * the demo area, plus tree and path light samples in `parks.json`.
+ * the demo area, plus trees, path lights and park surfaces in `parks.json`.
  * Both are extracted from OpenStreetMap vector tiles (OpenMapTiles schema) and
  * projected to the local metre grid defined in `src/geo.ts`.
  *
- * parks.json uses whole metres. Ground coordinates are in units of `1 / SCALE` metres. A road is
+ * parks.json uses whole metres. Each surface grid starts at (x, z) and runs east
+ * then south, with step metres between cell centres. Runs encode length * 4 plus
+ * the surface class (0 uncovered, 1 lawn, 2 woodland, 3 footpath).
+ * Ground coordinates are in units of `1 / SCALE` metres. A road is
  * `[class, level, x0, z0, x1, z1, ...]`, where level is the OSM layer of an elevated
  * motorway and 0 for everything else. Lines are stitched across tile and way boundaries so a
  * road or track is one long run.

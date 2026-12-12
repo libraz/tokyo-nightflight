@@ -1,14 +1,203 @@
 /** Instanced foliage and low park lighting in local east/south metres. */
 import * as THREE from 'three';
+import { DIET_GROUNDS, DIET_PATH_PATCHES } from './diet-grounds.ts';
 import type { SharedUniforms } from './environment.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL } from './shader-chunks.ts';
+import { DIET_X, DIET_Z } from './national-diet.ts';
+import {
+  ATMOSPHERE_GLSL,
+  BACKGROUND_DEPTH_GLSL,
+  BACKGROUND_ORDER,
+  HASH_GLSL,
+  STREET_GLSL,
+} from './shader-chunks.ts';
+import { cullWhenDark, MAIN_VIEW_LAYER } from './visibility.ts';
 
 interface Samples {
   trees: number[];
   lamps: number[];
+  surfaces?: ParkSurface[];
+  relief?: Record<string, number[]>;
+}
+
+interface ParkSurface {
+  x: number;
+  z: number;
+  size: number;
+  step: number;
+  runs: number[];
+}
+
+const surfaceVertex = /* glsl */ `
+attribute float aRelief;
+varying vec3 vPos;
+varying vec2 vUv;
+varying float vRelief;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vPos = world.xyz;
+  vUv = uv;
+  vRelief = aRelief;
+  gl_Position = projectionMatrix * viewMatrix * world;
+  ${BACKGROUND_DEPTH_GLSL}
+}
+`;
+
+const surfaceFragment = /* glsl */ `
+${ATMOSPHERE_GLSL}
+${HASH_GLSL}
+${STREET_GLSL}
+uniform float uNightSky;
+uniform sampler2D uParkSurface;
+uniform float uParkExtent;
+varying vec3 vPos;
+varying vec2 vUv;
+varying float vRelief;
+
+// Look back towards the moon through progressively wider bands of canopy.
+// Red minus alpha isolates actual tree shade, excluding holes and ponds.
+float canopy(vec2 uv, float lod) {
+  vec4 sampleLand = textureLod(uParkSurface, uv, lod);
+  return sampleLand.r - sampleLand.a;
+}
+
+void main() {
+  if (uNightSky <= 0.0) discard;
+  vec4 land = texture2D(uParkSurface, vUv);
+  float road = smoothstep(0.04, 0.34, streetLightMap(vPos.xz).r);
+  if (land.r <= 0.0) discard;
+
+  // Normalize filtered channels at pond edges and narrow strips of grass.
+  vec3 cover = land.gba / land.r;
+  vec2 edge = min(vUv, 1.0 - vUv);
+  float dist = distance(cameraPosition, vPos);
+  float fade = smoothstep(0.0, 0.03, min(edge.x, edge.y))
+    * (1.0 - smoothstep(1800.0, 5200.0, dist));
+  float grain = 0.73 + 0.36 * valueNoise(vPos.xz / 36.0)
+    + 0.18 * valueNoise(vPos.xz / 7.0);
+  vec3 turf = mix(vec3(0.84, 1.02, 0.61), vec3(0.38, 0.49, 0.34), cover.x);
+  vec3 material = mix(turf, vec3(2.35, 1.95, 1.30), cover.y);
+  vec2 ray = uKeyDir.xz / (max(uKeyDir.y, 0.12) * uParkExtent);
+  float shade = 0.25 * canopy(vUv + ray * 3.0, 1.5)
+              + 0.50 * canopy(vUv + ray * 6.0, 2.0)
+              + 0.25 * canopy(vUv + ray * 9.0, 2.5);
+  float moon = smoothstep(0.70, 1.0, uNightSky);
+  vec3 reflected = uAmbient * material * grain * cover.z
+    * mix(1.0, vRelief * (1.0 - 0.78 * shade), moon);
+  gl_FragColor = vec4(reflected, 0.46 * land.r * fade * uNightSky * (1.0 - road));
+}
+`;
+
+function createSurfaceTexture(surface: ParkSurface, trees: number[]): THREE.DataTexture | null {
+  const { size, runs, step } = surface;
+  if (!Number.isSafeInteger(size) || size <= 0 || !(step > 0) || !runs.length) return null;
+  const rgba = new Uint8Array(size * size * 4);
+  let offset = 0;
+  for (const encoded of runs) {
+    const length = Math.floor(encoded / 4);
+    const kind = encoded % 4;
+    const end = offset + length;
+    if (!Number.isSafeInteger(encoded) || length <= 0 || end > size * size) return null;
+    for (let i = offset; kind !== 0 && i < end; i++) {
+      const p = i * 4;
+      rgba[p] = 255;
+      rgba[p + 1] = kind === 2 ? 255 : 0;
+      rgba[p + 2] = kind === 3 ? 255 : 0;
+      rgba[p + 3] = 255;
+    }
+    offset = end;
+  }
+  if (offset !== size * size) return null;
+
+  // Bake soft canopy occlusion into alpha once. Overlapping crowns keep
+  // the darkest shade so dense woods still receive some ambient light.
+  const radius = 10 / step;
+  for (let i = 0; i < trees.length; i += 2) {
+    const cx = (trees[i] - surface.x) / step;
+    const cz = (trees[i + 1] - surface.z) / step;
+    if (cx < -radius || cx >= size + radius || cz < -radius || cz >= size + radius) continue;
+    for (let z = Math.max(0, Math.ceil(cz - radius)); z <= cz + radius && z < size; z++) {
+      for (let x = Math.max(0, Math.ceil(cx - radius)); x <= cx + radius && x < size; x++) {
+        const falloff = 1 - ((x - cx) ** 2 + (z - cz) ** 2) / (radius * radius);
+        if (falloff <= 0) continue;
+        const a = (z * size + x) * 4 + 3;
+        rgba[a] = Math.min(rgba[a], Math.round(255 * (1 - 0.68 * falloff ** 2)));
+      }
+    }
+  }
+
+  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createParkSurfaces(
+  uniforms: SharedUniforms,
+  { surfaces, trees, relief }: Samples,
+): THREE.Mesh[] {
+  if (!surfaces?.length) return [];
+  const meshes: THREE.Mesh[] = [];
+  for (const surface of surfaces) {
+    const texture = createSurfaceTexture(surface, trees);
+    if (!texture) continue;
+
+    const extent = surface.size * surface.step;
+    const segments = Math.ceil(extent / 10);
+    const samples = relief?.[[surface.x, surface.z, surface.size, surface.step].join(',')];
+    const validRelief =
+      Array.isArray(samples) &&
+      samples.length === (segments + 1) ** 2 &&
+      samples.every((sample) => Number.isInteger(sample) && sample >= 79 && sample <= 167);
+    const gridSegments = validRelief ? segments : 1;
+    const geometry = new THREE.PlaneGeometry(extent, extent, gridSegments, gridSegments);
+    geometry.rotateX(-Math.PI / 2);
+    const uv = geometry.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+    geometry.setAttribute(
+      'aRelief',
+      new THREE.Float32BufferAttribute(
+        validRelief ? samples.map((sample) => sample / 128) : [1, 1, 1, 1],
+        1,
+      ),
+    );
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        ...uniforms,
+        uParkSurface: { value: texture },
+        uParkExtent: { value: extent },
+      },
+      vertexShader: surfaceVertex,
+      fragmentShader: surfaceFragment,
+      side: THREE.FrontSide,
+      transparent: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendEquation: THREE.AddEquation,
+      blendSrcAlpha: THREE.OneFactor,
+      blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+      blendEquationAlpha: THREE.AddEquation,
+      depthFunc: THREE.LessEqualDepth,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(
+      surface.x + ((surface.size - 1) * surface.step) / 2,
+      0,
+      surface.z + ((surface.size - 1) * surface.step) / 2,
+    );
+    mesh.renderOrder = BACKGROUND_ORDER.ground + 0.5;
+    mesh.layers.set(MAIN_VIEW_LAYER);
+    cullWhenDark(mesh, uniforms.uNightSky);
+    meshes.push(mesh);
+  }
+  return meshes;
 }
 
 const vertex = /* glsl */ `
+uniform float uNightSky;
 varying vec3 vPos;
 varying vec3 vNormal;
 varying vec3 vColor;
@@ -16,6 +205,14 @@ varying vec2 vUv;
 void main(){
   vPos = (instanceMatrix * vec4(position,1.0)).xyz;
   vNormal = normalize(mat3(instanceMatrix) * normal);
+  // Round the light across the crowns without adding geometry. Trunks and
+  // lamp poles have a sub-metre radius and keep their cylindrical normals.
+  mat3 basis = mat3(instanceMatrix);
+  if (uNightSky > 0.0 && length(basis[0]) > 1.0) {
+    vec3 scale2 = vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
+    vec3 radial = normalize(basis * (position / scale2));
+    vNormal = mix(vNormal, radial, 0.87 * uNightSky);
+  }
   vColor = instanceColor;
   vUv = uv;
   gl_Position = projectionMatrix * viewMatrix * vec4(vPos,1.0);
@@ -25,6 +222,8 @@ void main(){
 const foliage = /* glsl */ `
 ${ATMOSPHERE_GLSL}
 ${HASH_GLSL}
+${STREET_GLSL}
+uniform float uNightSky;
 varying vec3 vPos;
 varying vec3 vNormal;
 varying vec3 vColor;
@@ -34,6 +233,24 @@ void main(){
   vec3 light = uAmbient * (0.48 + 0.45 * n.y) + uKeyColor * max(dot(n,uKeyDir),0.0);
   // The blue channel stores lamp exposure separately from leaf colour.
   vec3 leaves = vec3(vColor.rg, 0.33 * vColor.g) * light * (0.62 + 0.66 * grain);
+  if (uNightSky > 0.0) {
+    // Upper branches catch diffuse sky light, while gaps and lower leaves
+    // stay in shade. Vary the density across a stand, not just per tree.
+    grain = mix(grain, 0.5, uNightSky * smoothstep(1.0, 3.5, length(fwidth(vPos))));
+    float height = smoothstep(3.0, 13.0, vPos.y);
+    float sky = height * (0.25 + 0.75 * max(n.y, 0.0));
+    float density = valueNoise(vPos.xz / 32.0);
+    float foliage = (0.56 + 0.88 * grain) * (0.38 + density) * vColor.g;
+    vec3 fill = vec3(0.066, 0.087, 0.108) * sky;
+    // Look toward the facing side of the crown. A filtered patch of the
+    // street map lets light reach the verge without filling the entire park.
+    vec2 p = vPos.xz + n.xz * 18.0;
+    vec2 uv = (p - uStreetBounds.xy) / (uStreetBounds.zw - uStreetBounds.xy);
+    vec3 street = textureLod(uStreetMap, uv, 2.2).rgb;
+    vec3 spill = streetLampColor(p) * street.r + 0.25 * districtLight(street);
+    fill += spill * (0.58 - 0.32 * height);
+    leaves += fill * foliage * uNightSky;
+  }
   // Soft highlights from path lamps on the lower branches.
   leaves += vec3(1.0,0.60,0.19) * vColor.b * (1.0 - n.y) * grain * uLights;
   gl_FragColor = vec4(mix(leaves,hazeColor(vPos),surfaceFog(distance(cameraPosition,vPos))),1.0);
@@ -74,6 +291,126 @@ void main(){
 }
 `;
 
+// Approximate the approaches and busier walks, not a surveyed lamp inventory.
+// Centres and half-widths match the sampling squares in scripts/parks.ts.
+// Each patch is [east, south, falloff radius] in metres from the park centre.
+const parkLights: {
+  centre: [number, number];
+  radius: number;
+  power: number;
+  patches: [number, number, number][];
+}[] = [
+  // Yoyogi: southern promenade and the west and Harajuku approaches.
+  // The northern woodland and the paths within Meiji Jingu stay dark.
+  {
+    centre: [-4907, 65],
+    radius: 780,
+    power: 0.63,
+    patches: [
+      [-562, 12, 112],
+      [-490, 204, 95],
+      [-270, 250, 126],
+      [-38, 238, 115],
+      [184, 219, 108],
+      [303, 251, 88],
+      [22, 548, 157],
+    ],
+  },
+  // Ueno: station approach, central walk and the path beside Shinobazu Pond.
+  {
+    centre: [1900, -4771],
+    radius: 560,
+    power: 0.68,
+    patches: [
+      [392, -185, 124],
+      [277, -122, 126],
+      [158, -179, 105],
+      [126, -10, 117],
+      [70, 153, 99],
+      [-42, 343, 143],
+      [-221, 372, 82],
+    ],
+  },
+  // Hamarikyu: leave the interior and the tidal pond in shadow.
+  {
+    centre: [996, 1331],
+    radius: 480,
+    power: 0.46,
+    patches: [
+      [22, -276, 83],
+      [-119, -14, 78],
+      [-203, 115, 74],
+    ],
+  },
+  // Hibiya, Shinjuku Central and Shiba have shorter urban walks.
+  {
+    centre: [362, -111],
+    radius: 370,
+    power: 0.58,
+    patches: [
+      [-18, -288, 109],
+      [210, -243, 98],
+      [113, -64, 87],
+      [-137, 85, 122],
+    ],
+  },
+  {
+    centre: [-5585, -2010],
+    radius: 340,
+    power: 0.46,
+    patches: [
+      [-174, -106, 107],
+      [-42, -38, 100],
+      [-15, 105, 89],
+      [25, 253, 92],
+    ],
+  },
+  {
+    centre: [-272, 1775],
+    radius: 460,
+    power: 0.55,
+    patches: [
+      [128, -410, 127],
+      [-155, -37, 89],
+      [128, -25, 114],
+      [112, 143, 84],
+    ],
+  },
+  {
+    centre: [DIET_X, DIET_Z],
+    radius: 205,
+    power: 0.48,
+    patches: DIET_PATH_PATCHES,
+  },
+  // Imperial Palace East Gardens.
+  {
+    centre: [453, -1553],
+    radius: 510,
+    power: 0.38,
+    patches: [
+      [72, -387, 86],
+      [287, 3, 86],
+      [274, 243, 86],
+      [162, 458, 86],
+    ],
+  },
+];
+
+function pathLight(x: number, z: number): number {
+  for (const { centre, radius, power, patches } of parkLights) {
+    const dx = x - centre[0],
+      dz = z - centre[1];
+    if (Math.abs(dx) > radius || Math.abs(dz) > radius) continue;
+    let exposure = 0;
+    for (const [east, south, reach] of patches) {
+      const distance = Math.hypot(dx - east, dz - south);
+      exposure = Math.max(exposure, 1 - THREE.MathUtils.smoothstep(distance, 12, reach));
+    }
+    return exposure * power;
+  }
+  return 1;
+}
+
 export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group {
   const group = new THREE.Group();
   const canopy = new THREE.IcosahedronGeometry(1, 0);
@@ -110,23 +447,66 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
       cell[key].push(x, z);
     }
   }
+  // The small garden at the Shibaura tower is absent from the park survey.
+  // Keep it in its own final batch so the other parks retain their seeded sizes.
+  cells.set('shibaura', {
+    trees: [
+      715, 3816, 706, 3811, 700, 3823, 714, 3828, 726, 3835, 709, 3845, 718, 3851, 725, 3859, 737,
+      3864, 744, 3858, 748, 3872, 724, 3802, 735, 3796, 714, 3793,
+    ],
+    lamps: [721, 3810, 707, 3835, 732, 3850, 741, 3872, 691, 3814, 682, 3777, 650, 3745],
+  });
+  cells.set('diet', DIET_GROUNDS);
+  // Index lit lamps by their reach, independently of the 900 m draw batches.
+  // The closest pole may be switched off, or across a batch boundary.
+  const lamps = new Map<string, { x: number; z: number; power: number }[]>();
+  const reach = 30;
+  for (const cell of cells.values()) {
+    for (let i = 0; i < cell.lamps.length; i += 2) {
+      const x = cell.lamps[i],
+        z = cell.lamps[i + 1];
+      const power = pathLight(x, z);
+      if (!power) continue;
+      const lamp = { x, z, power };
+      const cx = Math.floor(x / reach),
+        cz = Math.floor(z / reach);
+      for (let a = cx - 1; a <= cx + 1; a++) {
+        for (let b = cz - 1; b <= cz + 1; b++) {
+          const key = `${a},${b}`;
+          const nearby = lamps.get(key);
+          if (nearby) nearby.push(lamp);
+          else lamps.set(key, [lamp]);
+        }
+      }
+    }
+  }
   const obj = new THREE.Object3D();
   const tint = new THREE.Color();
+  const dietGroup = new THREE.Group();
+  dietGroup.name = 'Diet gardens';
   let state = 8283;
   function random() {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     return state / 4294967296;
   }
-  for (const cell of cells.values()) {
+  for (const [id, cell] of cells) {
+    const cellGroup = id === 'diet' ? dietGroup : group;
+    // Preserve the placement RNG sequence for all other parks and daylight.
+    const n = cell.lamps.length / 2;
+    const power = Array.from({ length: n }, (_, i) =>
+      pathLight(cell.lamps[2 * i], cell.lamps[2 * i + 1]),
+    );
     const count = cell.trees.length / 2;
+    // Tree trunks and lamp poles share the same geometry and opaque material.
+    const stems = new THREE.InstancedMesh(trunk, trees, count + n);
     if (count) {
       const crowns = new THREE.InstancedMesh(canopy, trees, count);
-      const stems = new THREE.InstancedMesh(trunk, trees, count);
       for (let i = 0; i < count; i++) {
         const x = cell.trees[2 * i],
           z = cell.trees[2 * i + 1];
-        const r = 3.2 + random() * 3.3;
-        const y = 3.5 + r * (0.7 + 0.55 * random());
+        const scale = id === 'shibaura' ? 0.71 : 1;
+        const r = (3.2 + random() * 3.3) * scale;
+        const y = 3.5 * scale + r * (0.7 + 0.55 * random());
         obj.position.set(x, y / 2, z);
         obj.scale.set(1, y, 1);
         obj.rotation.set(0, 0, 0);
@@ -138,24 +518,30 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
         obj.rotation.set(random() * 0.45, random() * 6.28, random() * 0.3);
         obj.updateMatrix();
         crowns.setMatrixAt(i, obj.matrix);
-        let nearest = 900;
-        for (let j = 0; j < cell.lamps.length; j += 2)
-          nearest = Math.min(nearest, (cell.lamps[j] - x) ** 2 + (cell.lamps[j + 1] - z) ** 2);
+        let exposure = 0;
+        const nearby = lamps.get(`${Math.floor(x / reach)},${Math.floor(z / reach)}`);
+        if (nearby) {
+          for (const lamp of nearby) {
+            const d2 = (lamp.x - x) ** 2 + (lamp.z - z) ** 2;
+            if (d2 < reach * reach) exposure += lamp.power * Math.exp(-d2 / 145);
+          }
+        }
         crowns.setColorAt(
           i,
           tint.setRGB(
             0.043 + random() * 0.058,
             0.085 + random() * 0.092,
-            0.11 * Math.exp(-nearest / 145),
+            0.11 * Math.min(1, exposure),
           ),
         );
       }
-      group.add(crowns, stems);
+      if (id === 'diet') crowns.name = 'Diet garden trees';
+      cellGroup.add(crowns);
     }
-    const n = cell.lamps.length / 2;
+    if (id === 'diet') stems.name = 'Diet garden trunks and lamps';
+    cellGroup.add(stems);
     if (!n) continue;
     const pools = new THREE.InstancedMesh(plane, pavement, n);
-    const poles = new THREE.InstancedMesh(trunk, trees, n);
     const positions: number[] = [],
       colors: number[] = [];
     for (let i = 0; i < n; i++) {
@@ -165,8 +551,8 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
       obj.rotation.set(0, 0, 0);
       obj.scale.set(0.35, 3.6, 0.35);
       obj.updateMatrix();
-      poles.setMatrixAt(i, obj.matrix);
-      poles.setColorAt(i, tint.setRGB(0.12, 0.13, 0));
+      stems.setMatrixAt(count + i, obj.matrix);
+      stems.setColorAt(count + i, tint.setRGB(0.12, 0.13, 0));
       obj.position.set(x, 0.12, z);
       obj.rotation.set(0, random() * 6.28, 0);
       obj.scale.set(23 + random() * 13, 1, 19 + random() * 12);
@@ -175,14 +561,28 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
       tint
         .setRGB(1, 0.56 + random() * 0.2, 0.22 + random() * 0.16)
         .multiplyScalar(0.46 + random() * 0.54);
-      pools.setColorAt(i, tint);
+      colors.push(tint.r * power[i], tint.g * power[i], tint.b * power[i]);
+      pools.setColorAt(i, tint.multiplyScalar(power[i] ** 2));
       positions.push(x, 3.6, z);
-      colors.push(tint.r, tint.g, tint.b);
     }
     const lights = new THREE.BufferGeometry();
     lights.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     lights.setAttribute('tint', new THREE.Float32BufferAttribute(colors, 3));
-    group.add(poles, pools, new THREE.Points(lights, bulb));
+    const bulbs = new THREE.Points(lights, bulb);
+    pools.layers.set(MAIN_VIEW_LAYER);
+    cullWhenDark(pools, uniforms.uLights);
+    cullWhenDark(bulbs, uniforms.uLights);
+    if (id === 'diet') {
+      pools.name = 'Diet garden lamp pools';
+      bulbs.name = 'Diet garden path lamps';
+    }
+    cellGroup.add(pools, bulbs);
   }
+  for (const mesh of createParkSurfaces(uniforms, data)) group.add(mesh);
+  for (const mesh of createParkSurfaces(uniforms, DIET_GROUNDS)) {
+    mesh.name = 'Diet garden ground';
+    dietGroup.add(mesh);
+  }
+  if (dietGroup.children.length) group.add(dietGroup);
   return group;
 }

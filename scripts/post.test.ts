@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { createPost } from '../src/post.ts';
+
+function mockRenderer(failOnFullscreen = false) {
+  const previous = new THREE.WebGLRenderTarget(8, 8);
+  let current: THREE.WebGLRenderTarget | null = previous;
+  const renders: {
+    target: THREE.WebGLRenderTarget | null;
+    autoClear: boolean;
+    scene: boolean;
+    sampled: THREE.Texture[];
+    material: THREE.ShaderMaterial | null;
+  }[] = [];
+  const scene = new THREE.Scene();
+  const renderer = {
+    autoClear: true,
+    toneMapping: THREE.NoToneMapping,
+    toneMappingExposure: 1,
+    getRenderTarget: () => current,
+    getDrawingBufferSize: (size: THREE.Vector2) => size.set(64, 64),
+    setRenderTarget(target: THREE.WebGLRenderTarget | null) {
+      current = target;
+    },
+    render(object: THREE.Object3D) {
+      const isScene = object === scene;
+      const sampled: THREE.Texture[] = [];
+      let material: THREE.ShaderMaterial | null = null;
+      if (!isScene) {
+        material = (object as THREE.Mesh).material as THREE.ShaderMaterial;
+        if (current) {
+          for (const { value } of Object.values(material.uniforms)) {
+            if (value instanceof THREE.Texture) {
+              sampled.push(value);
+              assert.notEqual(value, current.texture, 'a pass must not sample its output');
+            }
+          }
+        }
+      }
+      renders.push({
+        target: current,
+        autoClear: renderer.autoClear,
+        scene: isScene,
+        sampled,
+        material,
+      });
+      if (!isScene && failOnFullscreen) {
+        throw new Error('fullscreen draw failed');
+      }
+    },
+  } as unknown as THREE.WebGLRenderer;
+  return { renderer, previous, scene, renders, current: () => current };
+}
+
+test('bloom reuses its first blur target and fullscreen draws overwrite without clearing', () => {
+  const mock = mockRenderer();
+  const post = createPost(mock.renderer, mock.scene, new THREE.PerspectiveCamera());
+  post.render(1, 1, 0.3, 1);
+
+  const sceneDraw = mock.renders.find((render) => render.scene);
+  const fullscreen = mock.renders.filter((render) => !render.scene);
+  assert.ok(sceneDraw?.target);
+  assert.equal(sceneDraw.autoClear, true);
+  assert.ok(fullscreen.length > 0);
+  assert.ok(fullscreen.every((render) => render.autoClear === false));
+  assert.equal(fullscreen[0].target, fullscreen[2].target);
+  assert.notEqual(fullscreen[0].target, fullscreen[1].target);
+  assert.ok(fullscreen[0].sampled.includes(sceneDraw.target.texture));
+  assert.equal(mock.current(), mock.previous);
+  assert.equal(mock.renderer.autoClear, true);
+});
+
+test('post restores renderer state when a fullscreen draw throws', () => {
+  const mock = mockRenderer(true);
+  const post = createPost(mock.renderer, mock.scene, new THREE.PerspectiveCamera());
+
+  assert.throws(() => post.render(1, 1, 0.3, 1), /fullscreen draw failed/);
+  assert.equal(mock.current(), mock.previous);
+  assert.equal(mock.renderer.autoClear, true);
+});
+
+test('night light spread is enabled only by the night uniform without adding a render pass', () => {
+  const mock = mockRenderer();
+  const post = createPost(mock.renderer, mock.scene, new THREE.PerspectiveCamera());
+
+  post.render(1, 1, 0.3, 1);
+  let fullscreen = mock.renders.filter((render) => !render.scene);
+  const nightGrade = fullscreen.at(-1)?.material;
+  assert.ok(nightGrade);
+  assert.equal(nightGrade.uniforms.uNightSky.value, 1);
+  assert.match(nightGrade.fragmentShader, /textureSize\(tDiffuse, 0\)/);
+  const passCount = 1 + 2 * 5 + 2; // High pass, five blur pairs, composite and grade.
+  assert.equal(fullscreen.length, passCount);
+
+  mock.renders.length = 0;
+  post.render(2, 1, 0.3, 0);
+  fullscreen = mock.renders.filter((render) => !render.scene);
+  const dayGrade = fullscreen.at(-1)?.material;
+  assert.ok(dayGrade);
+  assert.equal(dayGrade.uniforms.uNightSky.value, 0);
+  assert.equal(fullscreen.length, passCount);
+});

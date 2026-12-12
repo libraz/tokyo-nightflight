@@ -4,13 +4,18 @@
  * share. Switching between day and night animates that altitude through sunset.
  */
 import * as THREE from 'three';
+import { birthstoneColor, jstDaySerial, skytreeMode } from './skytree-schedule.ts';
 
 export type SharedUniforms = {
   uStreetMap: THREE.IUniform<THREE.Texture | null>;
   uStreetBounds: THREE.IUniform<THREE.Vector4>;
   uTime: THREE.IUniform<number>;
-  /** Calendar at the start of the flight in JST: month, day of month, weekday (Sun=0). */
+  /** Current calendar in JST: month, day of month, weekday (Sun=0). */
   uTokyo: THREE.IUniform<THREE.Vector3>;
+  /** Seconds since midnight JST, independent of the animation timer. */
+  uTokyoSeconds: THREE.IUniform<number>;
+  /** Skytree display mode in x and monthly birthstone RGB in yzw. */
+  uSkytree: THREE.IUniform<THREE.Vector4>;
   uPixelScale: THREE.IUniform<number>;
   uFogDensity: THREE.IUniform<number>;
   /** Unit vector to the sun, which may be below the horizon. */
@@ -73,9 +78,9 @@ const KEYFRAMES: Keyframe[] = [
   {
     altitude: -12,
     zenith: [0.003, 0.005, 0.016],
-    mid: [0.008, 0.012, 0.028],
-    low: [0.012, 0.017, 0.039],
-    horizon: [0.035, 0.045, 0.09],
+    mid: [0.005, 0.008, 0.021],
+    low: [0.008, 0.01, 0.031],
+    horizon: [0.016, 0.02, 0.057],
     sunGlow: [0, 0, 0],
     sun: [0, 0, 0],
     ambient: [0.012, 0.016, 0.028],
@@ -219,14 +224,26 @@ function setRgb(target: THREE.Color, a: Rgb, b: Rgb, t: number): void {
   target.setRGB(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t));
 }
 
+const JST_OFFSET = 9 * 3600_000;
+const DAY_MS = 86_400_000;
+
 export function createUniforms(): SharedUniforms {
-  const jst = new Date(Date.now() + 9 * 3600_000);
+  const utc = Date.now();
+  const now = utc + JST_OFFSET;
+  const jst = new Date(now);
+  const month = jst.getUTCMonth() + 1;
+  const seconds = (now % DAY_MS) / 1000;
+  const [red, green, blue] = birthstoneColor(month);
   const color = () => ({ value: new THREE.Color() });
   return {
     uStreetMap: { value: null },
     uStreetBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
     uTime: { value: 0 },
     uTokyo: { value: new THREE.Vector3(jst.getUTCMonth() + 1, jst.getUTCDate(), jst.getUTCDay()) },
+    uTokyoSeconds: { value: seconds },
+    uSkytree: {
+      value: new THREE.Vector4(skytreeMode(jstDaySerial(utc), month, seconds), red, green, blue),
+    },
     uPixelScale: { value: 1 },
     uFogDensity: { value: 1 / 20000 },
     uSunDir: { value: new THREE.Vector3(0, -1, 0) },
@@ -256,11 +273,12 @@ export class Environment {
   bloom = 0.5;
   private altitude: number;
   private target: number;
+  private tokyoDay = -1;
 
-  constructor(
-    private readonly uniforms: SharedUniforms,
-    day: boolean,
-  ) {
+  private readonly uniforms: SharedUniforms;
+
+  constructor(uniforms: SharedUniforms, day: boolean) {
+    this.uniforms = uniforms;
     this.altitude = day ? DAY_ALTITUDE : NIGHT_ALTITUDE;
     this.target = this.altitude;
     this.apply();
@@ -281,6 +299,22 @@ export class Environment {
   }
 
   update(dt: number): void {
+    // The animation timer pauses in background tabs. Keep landmark clocks and
+    // seasonal lighting on wall time, including across local midnight.
+    const now = Date.now() + JST_OFFSET;
+    const day = Math.floor(now / DAY_MS);
+    const seconds = (now % DAY_MS) / 1000;
+    this.uniforms.uTokyoSeconds.value = seconds;
+    if (day !== this.tokyoDay) {
+      this.tokyoDay = day;
+      const jst = new Date(now);
+      const nextMonth = jst.getUTCMonth() + 1;
+      this.uniforms.uTokyo.value.set(nextMonth, jst.getUTCDate(), jst.getUTCDay());
+      const [red, green, blue] = birthstoneColor(nextMonth);
+      this.uniforms.uSkytree.value.set(0, red, green, blue);
+    }
+    this.uniforms.uSkytree.value.x = skytreeMode(day, this.uniforms.uTokyo.value.x, seconds);
+
     if (this.altitude === this.target) return;
     const step = ((DAY_ALTITUDE - NIGHT_ALTITUDE) / TRANSITION_SECONDS) * dt;
     const remaining = this.target - this.altitude;

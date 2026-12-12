@@ -120,7 +120,8 @@ export function collectParkTile(tile: VectorTile, projector: (extent: number) =>
 
 export function parkSamples() {
   const trees: number[] = [],
-    lamps: number[] = [];
+    lamps: number[] = [],
+    surfaces: { x: number; z: number; size: number; step: number; runs: number[] }[] = [];
   let state = 314159;
   function random() {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -155,6 +156,34 @@ export function parkSamples() {
       trees.push(x + i * STEP, z + j * STEP);
       reserve(i, j, 3 + Math.floor(random() * 2));
     }
+
+    // Preserve the sampled park surface as compact row-major runs. The low
+    // two bits identify the ground type, and the remaining bits store length.
+    // Water and cells outside mapped vegetation or parks stay unclassified.
+    const runs: number[] = [];
+    let runKind = -1;
+    let runLength = 0;
+    for (const flags of mask) {
+      const kind =
+        flags & WATER
+          ? 0
+          : flags & PATH && flags & (PARK | WOOD)
+            ? 3
+            : flags & WOOD
+              ? 2
+              : flags & PARK
+                ? 1
+                : 0;
+      if (kind === runKind) {
+        runLength++;
+      } else {
+        if (runLength > 0) runs.push(runLength * 4 + runKind);
+        runKind = kind;
+        runLength = 1;
+      }
+    }
+    if (runLength > 0) runs.push(runLength * 4 + runKind);
+    surfaces.push({ x, z, size, step: STEP, runs });
   }
-  return { trees, lamps };
+  return { trees, lamps, surfaces };
 }

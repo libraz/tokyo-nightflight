@@ -26,16 +26,28 @@ Data
 ----
 
 Buildings and bridges: PLATEAU 3D city models, Ministry of Land, Infrastructure,
-  Transport and Tourism of Japan. Modified: textures are scaled down in the
-  copy this application loads, and the models are re-shaded when drawn.
+  Transport and Tourism of Japan. Modified: in the copy this application
+  loads, geometry is re-encoded, textures are scaled down and unused
+  attributes are removed; the models are re-shaded when drawn.
   https://www.mlit.go.jp/plateau/
 
 Roads, rails, water and parks (data/ground.json, data/parks.json):
   (c) OpenStreetMap contributors, Open Database License 1.0, via OpenFreeMap
   vector tiles in the OpenMapTiles schema. See data/LICENSE.txt.
 
+Railway track and stop matches (src/shinkansen.ts, src/ground/local-runs.ts):
+  (c) OpenStreetMap contributors, Open Database License 1.0, via BBBike.
+  https://download.bbbike.org/osm/bbbike/Tokyo/
+  https://www.openstreetmap.org/copyright
+
+Park shading (data/park-relief.json): processed GSI elevation tiles.
+  出典：国土地理院「標高タイル」を加工して作成
+  https://maps.gsi.go.jp/development/ichiran.html#dem
+
 Aerial photographs: GSI Tiles (seamlessphoto), Geospatial Information Authority
-  of Japan, loaded at run time.
+  of Japan, loaded at run time. Also used as a reference for the approximate
+  layout of buildings and planting around the National Diet.
+  出典：国土地理院「全国最新写真」を参考に国会議事堂周辺を作成
   https://maps.gsi.go.jp/development/ichiran.html
 
 MIT License (three.js, i18next)

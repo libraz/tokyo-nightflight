@@ -8,6 +8,7 @@
  * distance widen that streak instead of vanishing.
  */
 import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { SharedUniforms } from './environment.ts';
 import { projectLonLat } from './geo.ts';
 import {
@@ -16,6 +17,7 @@ import {
   BACKGROUND_ORDER,
   HASH_GLSL,
 } from './shader-chunks.ts';
+import { cullLightRows } from './visibility.ts';
 
 /** Reflection buffer size relative to the drawing buffer. */
 const REFLECTION_SCALE = 0.5;
@@ -92,7 +94,7 @@ vec3 waveField(vec2 p, float footprint) {
     float fi = float(i);
     // A wave contributes a normal only after it spans several pixels. Finer ripples
     // add a little roughness to the reflection instead of aliasing as bright specks.
-    float resolved = 1.0 - smoothstep(0.20, 0.46, footprint / wavelength);
+    float resolved = 1.0 - smoothstep(0.12, 0.32, footprint / wavelength);
     float shortWave = 1.0 - smoothstep(1.0, 25.0, wavelength);
     float steep = mix(0.006, 0.026, shortWave) * gust;
     if (resolved > 0.0) {
@@ -143,8 +145,11 @@ void main() {
   float footprint = max(texel.x, texel.y);
 
   vec3 field = waveField(vPos.xz, footprint);
-  vec2 slope = field.xy;
-  float roughness = sqrt(field.z + 2.5e-5);
+  // At night, blend the broad wave slopes into a finer distribution of
+  // ripples. Keep the variance already filtered into distant reflections.
+  float fine = uNightSky * (1.0 - smoothstep(2.0, 9.0, footprint));
+  vec2 slope = field.xy * (1.0 - 0.68 * fine);
+  float roughness = sqrt(field.z + 2.5e-5 + 0.00028 * fine);
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   // Slope split into the plane of incidence (along) and across it.
@@ -178,27 +183,37 @@ void main() {
     // Unresolved waves smear the mirror image along the plane of incidence.
     vec2 spread = blurAxis * roughness * (2.0 + 0.55 * uNightSky);
     float spacing = 2.0 * length(spread * vec2(textureSize(uReflection, 0))) / float(TAPS);
-    float lod = clamp(log2(max(spacing, 1.0)) - 0.5, 0.0, 4.0);
+    float lod = clamp(log2(max(spacing, 1.0)) - 0.65, 0.0, 3.0);
     // The same fine ripple patch breaks up a whole stretch of reflected light.
     float ripple = valueNoise(vPos.xz / 8.0 + vec2(uTime * 0.24, 0.0)) - 0.5;
     uv += rise * (ripple * roughness * uFov.y * (1.0 - smoothstep(3.0, 12.0, footprint)));
-    float jitter = (hash21(gl_FragCoord.xy) - 0.5) * (1.0 - 0.45 * uNightSky);
     // Short crests moving through a light path break its reflection into
     // bright fragments. Filter the crests away when they become subpixel.
     float crest = 0.0;
-    if (uNightSky > 0.0 && footprint < 8.0) {
+    if (uNightSky > 0.0 && footprint < 1.9) {
       vec2 wind = vec2(0.87, 0.49);
       vec2 windUV = vec2(dot(vPos.xz, wind), dot(vPos.xz, vec2(-wind.y, wind.x)));
-      crest = (valueNoise(windUV / vec2(2.8, 9.0) + vec2(uTime * 0.68, 0.0)) - 0.5)
-        * (1.0 - smoothstep(1.0, 8.0, footprint)) * uNightSky;
-      uv += spread * (0.36 * crest);
+      crest = (valueNoise(windUV / vec2(1.25, 3.6) + vec2(uTime * 0.68, 0.0)) - 0.5)
+        * (1.0 - smoothstep(0.4, 1.9, footprint)) * uNightSky;
+      // Smaller wavelets break up the broad swells near a reflected pier.
+      // Advect in world space and fade before the wavelets become subpixel.
+      float wavelet = valueNoise(windUV.yx / vec2(0.75, 1.85) - vec2(uTime * 0.49, 0.0)) - 0.5;
+      crest += 1.35 * wavelet * (1.0 - smoothstep(0.35, 1.6, footprint)) * uNightSky;
+      uv += spread * (0.95 * crest);
     }
+    // Across the viewing plane, slope variation projects more narrowly at
+    // grazing angles. Distribute the existing taps in opposite pairs so a
+    // narrow source spreads sideways without shifting its centre.
+    vec2 lateral = side * (1.65 * roughness * grazing * fine);
+    const float offsets[5] = float[5](0.18, -0.58, 0.75, -0.34, 0.12);
     mirror = vec3(0.0);
     float weightSum = 0.0;
     for (int i = 0; i < TAPS; i++) {
-      float t = (float(i) + 0.5 + jitter) / float(TAPS) * 2.0 - 1.0;
+      // Keep taps centred. Screen-space jitter makes moving reflections sparkle.
+      float t = (float(i) + 0.5) / float(TAPS) * 2.0 - 1.0;
       float w = exp(-3.5 * t * t);
       vec2 tap = uv + t * spread;
+      tap += lateral * (sign(t) * offsets[min(i, TAPS - 1 - i)]);
       // A bright lamp at the edge must not repeat along the entire streak.
       vec2 margin = min(tap, 1.0 - tap);
       float coverage = mix(1.0, smoothstep(0.0, 0.012, min(margin.x, margin.y)), uNightSky);
@@ -207,7 +222,7 @@ void main() {
     }
     mirror /= weightSum;
     float glint = smoothstep(0.024, 0.16, max(mirror.r, max(mirror.g, mirror.b)));
-    mirror *= 1.0 + glint * (uNightSky * 0.34 + crest * 1.25);
+    mirror *= 1.0 + glint * (uNightSky * 0.16 + crest * 0.88);
   } else {
     // Too little water in view to be worth a mirrored render: reflect open sky.
     vec3 r = reflect(-view, n);
@@ -235,8 +250,8 @@ void main() {
   vec3 localReflections = vec3(0.0);
   if (uNightSky > 0.0 && bridgeBay > 0.23) {
     localReflections =
-      quayReflection(vec2(744.0,3827.0), 24.0, vec3(0.56,0.70,0.93), 115.0, vPos.xz, view, n, dist) * 0.34
-    + quayReflection(vec2(1274.0,4033.0), 22.0, vec3(0.60,0.72,0.92), 110.0, vPos.xz, view, n, dist) * 0.32
+      quayReflection(vec2(745.4,3827.5), 24.0, vec3(0.55,0.67,1.0), 115.0, vPos.xz, view, n, dist) * 0.63
+    + quayReflection(vec2(1276.4,4034.5), 22.0, vec3(0.60,0.72,0.92), 110.0, vPos.xz, view, n, dist) * 0.58
     + quayReflection(vec2(475.0,3710.0), 11.0, vec3(1.0,0.54,0.25), 82.0, vPos.xz, view, n, dist) * 0.20
     + quayReflection(vec2(568.0,3760.0), 10.0, vec3(1.0,0.60,0.32), 78.0, vPos.xz, view, n, dist) * 0.18
     + quayReflection(vec2(693.0,3850.0), 12.0, vec3(1.0,0.66,0.40), 74.0, vPos.xz, view, n, dist) * 0.17
@@ -303,6 +318,19 @@ interface WaterData {
   water: { positions: number[]; indices: number[] };
 }
 
+/** Small inland ponds whose banks should stay dark instead of reading as quays. */
+const PARK_POND_MASKS = [
+  [-5442, -1710, 85, 85], // Shinjuku Central Park
+  [-4730, 0, 220, 125], // Yoyogi and Meiji Jingu
+  [-5110, 125, 90, 60], // Yoyogi Park
+  [-4435, -373, 85, 60], // Meiji Jingu
+  [-220, 1944, 115, 100], // Shiba Park
+  [585, -285, 90, 95], // Hibiya Park, north pond
+  [340, -170, 180, 115], // Hibiya Park, south pond
+  [1670, -4410, 220, 330], // Shinobazu Pond, Ueno
+  [1960, -5110, 450, 280], // Smaller ponds north of Shinobazu
+] as const;
+
 /** Sample the land side of the shoreline. Rasterizing the union avoids placing
  * lights on the internal triangle edges and tile seams across the open bay. */
 function quayLights(data: WaterData, uniforms: SharedUniforms): THREE.Points | null {
@@ -337,13 +365,27 @@ function quayLights(data: WaterData, uniforms: SharedUniforms): THREE.Points | n
       const x = (col + 0.5 - size / 2) * metres;
       const z = (row + 0.5 - size / 2) * metres;
       // Leave unlit stretches between groups of quay lamps.
-      if (THREE.MathUtils.euclideanModulo(Math.sin(i * 0.73) * 43758, 1) < 0.24)
-        lamps.push(x, 6, z);
+      if (THREE.MathUtils.euclideanModulo(Math.sin(i * 0.73) * 43758, 1) >= 0.24) continue;
+      // The palace moats have no working quays. Follow the southeast bend
+      // toward Sakuradamon, keeping road lighting and its reflection intact.
+      if (z > -2130 && z < -570 && x > -690 && x < Math.min(860, -0.5 * z + 120)) continue;
+      // Hamarikyu's outer canals run diagonally past the garden ponds.
+      // Keep the waterfront lamps on both banks of the canals.
+      if (x > 730 && z > 1280 && x + z < 2650 && z - x < 630 && z > x) continue;
+      if (
+        PARK_POND_MASKS.some(([cx, cz, rx, rz]) => {
+          const dx = (x - cx) / rx;
+          const dz = (z - cz) / rz;
+          return dx * dx + dz * dz <= 1;
+        })
+      )
+        continue;
+      lamps.push(x, 6, z);
     }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(lamps, 3));
-  return new THREE.Points(
+  const points = new THREE.Points(
     geometry,
     new THREE.ShaderMaterial({
       uniforms,
@@ -357,21 +399,35 @@ function quayLights(data: WaterData, uniforms: SharedUniforms): THREE.Points | n
       ${ATMOSPHERE_GLSL}
       void main(){
         vec4 mv = viewMatrix * vec4(position,1.0);
+        gl_Position = projectionMatrix * mv;
+        // Leave a margin for point sprites along the viewport edges.
+        if (gl_Position.w <= 0.0
+            || any(greaterThan(abs(gl_Position.xy), vec2(gl_Position.w * 1.1)))) {
+          gl_PointSize = 1.0;
+          vLamp = vec3(0.0);
+          return;
+        }
         float dist = length(mv.xyz);
         float px = uPixelScale * 3.2 / dist;
         float district = valueNoise(position.xz / 290.0);
         float strength = smoothstep(0.25,0.70,district);
+        // Working quays on the east face of Shibaura pier and its southern tip.
+        vec2 pier = (position.xz - vec2(620.0,4760.0)) / vec2(180.0,850.0);
+        float dock = 1.0 - smoothstep(0.46,1.0,length(pier));
+        float yard = smoothstep(0.26,0.72,valueNoise(position.xz / 74.0));
+        strength = mix(strength, 0.26 + 1.68 * yard, dock);
         vec3 bulb = mix(vec3(0.55,0.72,1.0),vec3(1.0,0.46,0.11),smoothstep(0.54,0.63,valueNoise(position.xz / 530.0)));
         // Groups of cooler work lights break up the longer sodium-lit quays.
         float workLights = smoothstep(0.64, 0.84, valueNoise(position.xz / 125.0 + 7.8));
         bulb = mix(bulb, vec3(0.59, 1.0, 0.78), workLights * 0.84);
+        vec3 flood = mix(vec3(0.54,0.71,1.0),vec3(1.0,0.41,0.09),smoothstep(0.58,0.75,valueNoise(position.xz / 112.0)));
+        bulb = mix(bulb, flood, dock);
         // Give the subpixel source a footprint in the half-resolution mirror.
         float mirror = float(cameraPosition.y < 0.0);
         float reflected = mirror * uLights;
-        gl_PointSize = clamp(px,2.0,7.0) + mirror * 1.5 + reflected * 0.8;
+        gl_PointSize = clamp(px,2.0,7.0) + mirror * 1.5 + reflected * 0.8 + dock * uLights * (1.85 + 3.2 * mirror);
         vLamp = bulb * strength * uLights * lightFog(dist) * min(1.0,px*px)
           * (1.2 + 2.8*hash21(position.xz)) * (1.0 + reflected * 0.94);
-        gl_Position = projectionMatrix * mv;
       }
     `,
       fragmentShader: /* glsl */ `
@@ -383,12 +439,58 @@ function quayLights(data: WaterData, uniforms: SharedUniforms): THREE.Points | n
     `,
     }),
   );
+  cullLightRows(points, uniforms.uLights, 128);
+  return points;
+}
+
+// A box mip chain makes a small lamp jump between adjacent texels as the
+// mirror moves. Overlap the first reduction with a separable eight-texel
+// kernel. Each bilinear fetch combines two neighbours along each axis.
+function reflectionFilter(source: THREE.Texture): FullScreenQuad {
+  return new FullScreenQuad(
+    new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { image: { value: source } },
+      vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+      fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      uniform sampler2D image;
+      void main() {
+        vec2 texel = 1.0 / vec2(textureSize(image, 0));
+        const float offset[4] = float[4](-2.78, -0.92, 0.92, 2.78);
+        const float weight[4] = float[4](0.125, 0.375, 0.375, 0.125);
+        vec3 sum = vec3(0.0);
+        for (int y = 0; y < 4; y++) {
+          for (int x = 0; x < 4; x++) {
+            vec2 uv = vUv + texel * vec2(offset[x], offset[y]);
+            sum += texture2D(image, uv).rgb * weight[x] * weight[y];
+          }
+        }
+        gl_FragColor = vec4(sum, 1.0);
+      }
+    `,
+    }),
+  );
 }
 
 export class Water {
   readonly group = new THREE.Group();
   private readonly surface = new THREE.Group();
   private readonly target: THREE.WebGLRenderTarget;
+  private readonly filter: FullScreenQuad;
+  private readonly filtered = new THREE.WebGLRenderTarget(2, 2, {
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+  });
   private readonly mirrorCamera = new THREE.PerspectiveCamera();
   private readonly material: THREE.ShaderMaterial;
   private readonly rotation = new THREE.Matrix4();
@@ -406,16 +508,19 @@ export class Water {
   constructor(data: WaterData, uniforms: SharedUniforms) {
     this.target = new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.HalfFloatType,
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter,
-      magFilter: THREE.LinearFilter,
+      // Keep thin silhouettes stable in the half-resolution mirror. Only
+      // the resolved colour is sampled by the water.
+      samples: 4,
+      resolveDepthBuffer: false,
+      storeMultisampledDepthBuffer: false,
     });
+    this.filter = reflectionFilter(this.target.texture);
     this.material = new THREE.ShaderMaterial({
       vertexShader: vertex,
       fragmentShader: fragment,
       uniforms: {
         ...uniforms,
-        uReflection: { value: this.target.texture },
+        uReflection: { value: this.filtered.texture },
         uReflectionMatrix: { value: new THREE.Matrix4() },
         uFov: { value: new THREE.Vector2(1, 1) },
         uMirror: { value: 1 },
@@ -461,11 +566,19 @@ export class Water {
     this.group.add(this.surface);
     const lights = quayLights(data, uniforms);
     if (lights) this.group.add(lights);
-    this.cells = new Float32Array(areas.size * 3);
+    // Most of the flight is over central Tokyo. Check nearby cells before
+    // the outer bay so the solid-angle test can usually stop early.
+    const cells = Array.from(areas, ([key, area]) => {
+      const x = ((key % CELL_SPAN) - CELL_SPAN / 2 + 0.5) * CELL_SIZE;
+      const z = (Math.floor(key / CELL_SPAN) - CELL_SPAN / 2 + 0.5) * CELL_SIZE;
+      return { x, z, area, distanceSquared: x * x + z * z };
+    });
+    cells.sort((a, b) => a.distanceSquared - b.distanceSquared);
+    this.cells = new Float32Array(cells.length * 3);
     let c = 0;
-    for (const [key, area] of areas) {
-      this.cells[c++] = ((key % CELL_SPAN) - CELL_SPAN / 2 + 0.5) * CELL_SIZE;
-      this.cells[c++] = (Math.floor(key / CELL_SPAN) - CELL_SPAN / 2 + 0.5) * CELL_SIZE;
+    for (const { x, z, area } of cells) {
+      this.cells[c++] = x;
+      this.cells[c++] = z;
       this.cells[c++] = area;
     }
   }
@@ -500,10 +613,11 @@ export class Water {
   setSize(width: number, height: number): void {
     // Refresh once after resizing without shifting the regular frame cadence.
     this.refresh = true;
-    this.target.setSize(
-      Math.max(4, Math.round(width * REFLECTION_SCALE)),
-      Math.max(4, Math.round(height * REFLECTION_SCALE)),
-    );
+    // Exact 2:1 reductions through the filter and all three sampled mips.
+    // An odd mip dimension can drop a row of lamps during minification.
+    const aligned = (size: number) => 16 * Math.max(1, Math.round((size * REFLECTION_SCALE) / 16));
+    this.target.setSize(aligned(width), aligned(height));
+    this.filtered.setSize(this.target.width / 2, this.target.height / 2);
   }
 
   /**
@@ -557,6 +671,7 @@ export class Water {
 
     const surfaceVisible = this.surface.visible;
     const previousTarget = renderer.getRenderTarget();
+    const previousAutoClear = renderer.autoClear;
     this.savedSkyPosition.copy(sky.position);
     try {
       for (const object of hidden) object.visible = false;
@@ -564,9 +679,19 @@ export class Water {
       sky.position.copy(mirror.position);
 
       renderer.setRenderTarget(this.target);
-      renderer.clear();
+      // Let the scene render clear its own colour and depth buffers when both
+      // are enabled. Other renderer settings still need the explicit full clear.
+      if (!(renderer.autoClear && renderer.autoClearColor && renderer.autoClearDepth)) {
+        renderer.clear();
+        renderer.autoClear = false;
+      }
       renderer.render(scene, mirror);
+      // The depthless filter overwrites every pixel, so it needs no clear.
+      renderer.autoClear = false;
+      renderer.setRenderTarget(this.filtered);
+      this.filter.render(renderer);
     } finally {
+      renderer.autoClear = previousAutoClear;
       sky.position.copy(this.savedSkyPosition);
       this.surface.visible = surfaceVisible;
       for (let i = 0; i < hidden.length; i++) hidden[i].visible = visibility[i];
