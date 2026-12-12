@@ -1,5 +1,9 @@
 {
   "languageName": "English",
+  "meta": {
+    "title": "Tokyo Night Flight — fly over Tokyo at night",
+    "description": "Fly over central Tokyo at night in your browser. The buildings are the real ones, streamed from Japan's PLATEAU 3D city model."
+  },
   "title": "Tokyo Night Flight",
   "subtitle": "東京夜間飛行",
   "loading": "Loading the city",

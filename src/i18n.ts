@@ -38,6 +38,11 @@ await i18next.init({
   interpolation: { escapeValue: false },
 });
 document.documentElement.lang = i18next.language;
+// The static head is in the fallback language; restate it in the chosen one.
+document.title = i18next.t('meta.title');
+document
+  .querySelector('meta[name="description"]')
+  ?.setAttribute('content', i18next.t('meta.description'));
 
 export const t = i18next.t.bind(i18next);
 export const language = (): string => i18next.language;

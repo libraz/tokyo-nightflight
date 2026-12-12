@@ -1,5 +1,9 @@
 {
   "languageName": "日本語",
+  "meta": {
+    "title": "東京夜間飛行 — 夜の東京上空を飛ぶ",
+    "description": "夜の東京都心の上空をブラウザの中で飛ぶデモです。建物は国土交通省の 3D 都市モデル PLATEAU を読み込んだ実在のものです。"
+  },
   "title": "東京夜間飛行",
   "subtitle": "Tokyo Night Flight",
   "loading": "街を読み込んでいます",

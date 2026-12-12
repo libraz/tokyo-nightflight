@@ -4,10 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#05060a" />
+    <link rel="preconnect" href="https://assets.cms.plateau.reearth.io" crossorigin />
+    <link rel="preload" href="/data/ground.json" as="fetch" crossorigin />
+    <link rel="preload" href="/data/parks.json" as="fetch" crossorigin fetchpriority="low" />
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <title>東京夜間飛行 — Tokyo Night Flight</title>
+    <title>Tokyo Night Flight — fly over Tokyo at night</title>
+    <meta
+      name="description"
+      content="Fly over central Tokyo at night in your browser. The buildings are the real ones, streamed from Japan's PLATEAU 3D city model."
+    />
+    <link rel="canonical" href="https://tokyo-nightflight.libraz.net/" />
+    <link rel="alternate" hreflang="en" href="https://tokyo-nightflight.libraz.net/?lang=en" />
+    <link rel="alternate" hreflang="ja" href="https://tokyo-nightflight.libraz.net/?lang=ja" />
+    <link rel="alternate" hreflang="x-default" href="https://tokyo-nightflight.libraz.net/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://tokyo-nightflight.libraz.net/" />
+    <meta property="og:title" content="Tokyo Night Flight — 東京夜間飛行" />
+    <meta
+      property="og:description"
+      content="Fly over central Tokyo at night in your browser. The buildings are the real ones, streamed from Japan's PLATEAU 3D city model."
+    />
+    <meta property="og:image" content="https://tokyo-nightflight.libraz.net/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="app"></div>
