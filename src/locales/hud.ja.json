@@ -6,7 +6,23 @@
   },
   "title": "東京夜間飛行",
   "subtitle": "Tokyo Night Flight",
-  "loading": "街を読み込んでいます",
+  "loading": {
+    "label": "街を読み込んでいます",
+    "ground": "地形を読み込んでいます",
+    "city": "街を読み込んでいます",
+    "settle": "夜景を整えています"
+  },
+  "intro": {
+    "lead": "夜の東京都心の上空を、ブラウザの中で飛ぶデモです。建物は国土交通省の 3D 都市モデル PLATEAU を読み込んだ実在のものです。",
+    "start": "離陸する",
+    "notesHeading": "はじめる前に",
+    "notes": {
+      "load": "GPU とメモリを多く使います。ノート PC では電源につないでのご利用をおすすめします。",
+      "music": "開始すると BGM が流れます。右下のボタンで止められます。",
+      "flashing": "点滅する光の表現が含まれます。",
+      "fiction": "地形と建物は実在のデータに基づきますが、演出のため実際の街並みと異なる部分があります。"
+    }
+  },
   "stats": "高度 {{altitude}} m ・ {{speed}} km/h",
   "hint": {
     "look": "ドラッグ ― 見まわす",
@@ -15,7 +31,9 @@
     "time": "T ― 昼夜切替",
     "reset": "ダブルクリック ― 視点を戻す",
     "hud": "H ― 表示切替",
-    "wireframe": "W ― ワイヤーフレーム表示"
+    "wireframe": "W ― ワイヤーフレーム表示",
+    "pinch": "ピンチ ― 速度",
+    "doubleTap": "ダブルタップ ― 視点を戻す"
   },
   "mode": {
     "toDay": "昼にする",
@@ -27,11 +45,20 @@
     "play": "BGMを再生",
     "pause": "BGMを停止"
   },
+  "pause": {
+    "pause": "一時停止",
+    "resume": "再開"
+  },
+  "speed": {
+    "slower": "遅くする",
+    "faster": "速くする"
+  },
   "menu": {
     "label": "メニュー",
     "controls": "操作",
     "data": "データ",
-    "language": "言語"
+    "language": "言語",
+    "speed": "速度"
   },
   "credit": {
     "short": "データ: 国土交通省 PLATEAU ・ © OpenStreetMap contributors ・ 国土地理院",

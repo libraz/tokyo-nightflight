@@ -6,29 +6,34 @@
  */
 import * as THREE from 'three';
 import { City } from './city.ts';
+import { touchFirst } from './device.ts';
 import { createDietOffices } from './diet-offices.ts';
 import { createUniforms, Environment } from './environment.ts';
 import { createFerrisWheels } from './ferris-wheel.ts';
 import { Flight } from './flight.ts';
+import { attachGestures } from './gestures.ts';
 import { createGround, type Ground } from './ground.ts';
 import { Hud } from './hud.ts';
 import { Imagery } from './imagery.ts';
 import { createNationalDiet } from './national-diet.ts';
 import { createNationalStadium } from './national-stadium.ts';
 import { createPark } from './park.ts';
-import { createPost } from './post.ts';
+import { createPost, createSceneTarget } from './post.ts';
 import { Sky } from './sky.ts';
 import { skytreeDemoMode } from './skytree-schedule.ts';
+import { StartupSettlement } from './startup.ts';
 import { createTokyoDome } from './tokyo-dome.ts';
 import { createTokyoTower } from './tokyo-tower.ts';
 import { MAIN_VIEW_LAYER } from './visibility.ts';
-import { withWireframe } from './wireframe.ts';
+import { WireframeView } from './wireframe.ts';
 import './style.css';
 
 const FOV = 55;
 const MAX_PIXEL_RATIO = 2;
 /** Drawing-buffer pixels the frame may start with; large windows render below native. */
-const PIXEL_BUDGET = 3_000_000;
+const PIXEL_BUDGET = touchFirst ? 1_200_000 : 3_000_000;
+/** Tile cache ceiling on phones and tablets, whose browsers close a tab far sooner than a desktop's. */
+const HANDHELD_CACHE_BYTES = 0.6 * 2 ** 30;
 /** Resolution scale steps down while a second's median frame is slower than this. */
 const SLOW_FRAME_MS = 1000 / 48;
 const SCALE_STEP = 0.85;
@@ -40,9 +45,6 @@ const LOOK_SENSITIVITY = 0.0035;
 const REFLECTED_CITY_RADIUS = 4500;
 /** Seconds between GPU warm-up frames behind the opaque loading card. */
 const STARTUP_RENDER_INTERVAL = 1 / 6;
-/** Wait until tile visibility has settled before showing the flight. */
-const STARTUP_SETTLE_SECONDS = 0.8;
-const STARTUP_SETTLE_CYCLES = 2;
 /** Let slow or unavailable tile sources fall back to the best available view. */
 const STARTUP_TIMEOUT = 45;
 const STARTUP_STALL_SECONDS = 6;
@@ -56,6 +58,8 @@ app.append(renderer.domElement);
 
 const camera = new THREE.PerspectiveCamera(FOV, window.innerWidth / window.innerHeight, 5, 90000);
 camera.layers.enable(MAIN_VIEW_LAYER);
+// The second view selects nearby tiles only. It is never rendered.
+const previewCamera = new THREE.PerspectiveCamera(FOV, camera.aspect, camera.near, 4500);
 const scene = new THREE.Scene();
 const params = new URLSearchParams(window.location.search);
 const skytreePreview = params.get('skytree');
@@ -63,7 +67,12 @@ const skytreePreview = params.get('skytree');
 const uniforms = createUniforms();
 const environment = new Environment(uniforms, params.get('time') === 'day');
 const sky = new Sky(uniforms);
-const city = new City(camera, uniforms, params.get('photos') !== 'off');
+const city = new City(
+  camera,
+  uniforms,
+  params.get('photos') !== 'off',
+  touchFirst ? HANDHELD_CACHE_BYTES : undefined,
+);
 scene.add(
   sky.dome,
   city.group,
@@ -131,16 +140,29 @@ function toggleTime(): void {
   environment.toggle();
   hud.setDay(environment.isDay);
 }
+function togglePause(): void {
+  flight.paused = !flight.paused;
+  hud.setPaused(flight.paused);
+}
+let started = false;
 let wireframe = false;
 let renderedWireframe = false;
+const wireframeView = new WireframeView();
 function toggleWireframe(): void {
   wireframe = !wireframe;
   hud.setWireframe(wireframe);
 }
-const hud = new Hud(app, toggleTime, (enabled) => {
-  wireframe = enabled;
+const hud = new Hud(app, {
+  start,
+  toggleTime,
+  togglePause,
+  setWireframe: (enabled) => {
+    wireframe = enabled;
+  },
+  adjustSpeed: (factor) => flight.adjustSpeed(factor),
 });
 hud.setDay(environment.isDay);
+hud.setPaused(flight.paused);
 
 /** Share of the budgeted resolution in use; lowered when frames run slow. */
 let scale = 1;
@@ -156,6 +178,8 @@ function resize(): void {
   const pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO, budgeted) * scale;
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+  previewCamera.aspect = camera.aspect;
+  previewCamera.updateProjectionMatrix();
   renderer.setDrawingBufferSize(width, height, pixelRatio);
   renderer.domElement.style.width = `${width}px`;
   renderer.domElement.style.height = `${height}px`;
@@ -169,15 +193,16 @@ window.addEventListener('resize', resize);
 resize();
 
 const canvas = renderer.domElement;
-canvas.addEventListener('pointerdown', (event) => canvas.setPointerCapture(event.pointerId));
-canvas.addEventListener('pointermove', (event) => {
-  if (!canvas.hasPointerCapture(event.pointerId)) return;
-  flight.yawOffset -= event.movementX * LOOK_SENSITIVITY;
-  flight.pitchOffset -= event.movementY * LOOK_SENSITIVITY;
-});
-canvas.addEventListener('dblclick', () => {
-  flight.yawOffset = 0;
-  flight.pitchOffset = 0;
+attachGestures(canvas, {
+  look(dx, dy) {
+    flight.yawOffset -= dx * LOOK_SENSITIVITY;
+    flight.pitchOffset -= dy * LOOK_SENSITIVITY;
+  },
+  pinch: (ratio) => flight.adjustSpeed(ratio),
+  reset() {
+    flight.yawOffset = 0;
+    flight.pitchOffset = 0;
+  },
 });
 canvas.addEventListener(
   'wheel',
@@ -188,10 +213,14 @@ canvas.addEventListener(
   { passive: false },
 );
 window.addEventListener('keydown', (event) => {
+  // The start screen's own button takes Space and Enter.
+  if (!started) return;
   if (event.code === 'Space') {
-    if (event.target instanceof HTMLInputElement && event.target.type === 'checkbox') return;
+    // A focused control answers Space itself.
+    if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLInputElement)
+      return;
     event.preventDefault();
-    flight.paused = !flight.paused;
+    togglePause();
   } else if (event.code === 'KeyH') {
     hud.toggle();
   } else if (event.code === 'KeyT') {
@@ -212,10 +241,7 @@ const timer = new THREE.Timer();
 timer.connect(document);
 // Upload newly visible meshes with the same HDR shaders while the card covers
 // the canvas. The full-size pipeline runs once initially and once with ground.
-const warmTarget = new THREE.WebGLRenderTarget(4, 4, {
-  type: THREE.HalfFloatType,
-  stencilBuffer: true,
-});
+const warmTarget = createSceneTarget(4, 4);
 let warmedGround: Ground | null | undefined;
 let warmedVersion = -1;
 let warmedChildren = -1;
@@ -223,13 +249,21 @@ let nextStartupRender = 0;
 let revealed = false;
 let sampleStart = 0;
 const frameTimes: number[] = [];
-let startupIdleSince = 0;
+const settlement = new StartupSettlement();
 let lastTileChange = 0;
-let startupIdleCycle = 0;
 let startupVisibilityVersion = 0;
 let startupPercent = 0;
 
-renderer.setAnimationLoop(() => {
+/** Tile streaming and GPU warm-up begin only once the start screen is dismissed. */
+function start(): void {
+  if (started) return;
+  started = true;
+  // The loading deadlines count from here, not from page load.
+  timer.reset();
+  renderer.setAnimationLoop(frame);
+}
+
+function frame(): void {
   if (document.hidden) return;
   timer.update();
   const frameSeconds = timer.getDelta();
@@ -242,25 +276,30 @@ renderer.setAnimationLoop(() => {
   flight.update(revealed ? dt : 0, camera);
   camera.updateMatrixWorld();
   sky.dome.position.copy(camera.position);
-  city.update();
+  // Use the final quiet interval behind the loading card for the first route tiles.
+  const canWarm = !flight.paused && uniforms.uNightSky.value === 1 && !environment.needsDaylight;
+  const preview = (revealed ? !flight.paused : canWarm && settlement.warmingPreview)
+    ? previewCamera
+    : null;
+  if (preview) flight.preview(preview);
+  city.update(preview);
   hud.update(camera, flight.paused ? 0 : flight.speed);
 
-  imagery?.update(camera, environment.needsDaylight, wireframe);
+  imagery?.update(camera, environment.needsDaylight, wireframe, revealed ? preview : null);
   const starting = !revealed;
   if (starting) {
     const changed = city.visibilityVersion !== startupVisibilityVersion;
     if (changed) {
-      lastTileChange = elapsed;
+      if (!settlement.warmingPreview) lastTileChange = elapsed;
       startupVisibilityVersion = city.visibilityVersion;
     }
     const roots = city.rootProgress;
-    if (changed || !groundSettled || roots < 1 || !city.queuesIdle) {
-      startupIdleSince = elapsed;
-      startupIdleCycle = city.updateCycle;
-    }
-    const stability = Math.min(
-      (elapsed - startupIdleSince) / STARTUP_SETTLE_SECONDS,
-      (city.updateCycle - startupIdleCycle) / STARTUP_SETTLE_CYCLES,
+    const stability = settlement.update(
+      elapsed,
+      city.updateCycle,
+      changed || !groundSettled || roots < 1 || !city.queuesIdle,
+      canWarm,
+      camera,
     );
     // New tiles can be discovered in waves. Keep the estimate monotonic and
     // reserve the final five percent for the same stability check as reveal.
@@ -343,7 +382,8 @@ renderer.setAnimationLoop(() => {
     }
     post.render(elapsed, environment.exposure, environment.bloom, uniforms.uNightSky.value);
   };
-  if (wireframe) withWireframe(scene, renderFrame);
+  if (wireframe) wireframeView.render(scene, camera, renderFrame);
   else renderFrame();
+  if (renderedWireframe && !wireframe) wireframeView.release();
   renderedWireframe = wireframe;
-});
+}

@@ -1,8 +1,12 @@
 /**
  * @file On-screen text: the district being overflown, flight readout, key hints,
- * the opening title card, and the menu holding controls, data credits and languages.
+ * the menu holding controls, data credits and languages, and the opening card.
+ *
+ * The opening card is the start screen until it is pressed, then the loading screen
+ * until the first view has settled. Nothing heavy loads before the press.
  */
 import type * as THREE from 'three';
+import { touchFirst } from './device.ts';
 import { projectLonLat } from './geo.ts';
 import { LANGUAGE_PARAM, language, languages, setLanguage, t } from './i18n.ts';
 
@@ -41,8 +45,26 @@ const AREAS: Area[] = [
   area('toyosu', 139.793, 35.65),
 ];
 
-/** Locale keys under `hint`, in the order they are listed. */
-const HINTS = ['look', 'speed', 'pause', 'time', 'reset', 'hud', 'wireframe'];
+/** Locale keys under `hint`, in the order they are listed; touch has no keys to press. */
+const HINTS = touchFirst
+  ? ['look', 'pinch', 'doubleTap']
+  : ['look', 'speed', 'pause', 'time', 'reset', 'hud', 'wireframe'];
+/** Speed change per press of the menu's slower and faster buttons. */
+const SPEED_STEP = 1.25;
+
+/** What the controls do; the HUD only reflects the state it is told about. */
+export interface HudActions {
+  /** Runs once, when the start button is pressed. */
+  start(): void;
+  toggleTime(): void;
+  togglePause(): void;
+  setWireframe(enabled: boolean): void;
+  /** Multiplies the flight speed. */
+  adjustSpeed(factor: number): void;
+}
+
+const PAUSE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" class="hud-icon-pause" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="3" width="2.5" height="10" rx="0.5"/><rect x="9.5" y="3" width="2.5" height="10" rx="0.5"/></svg>`;
+const PLAY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" class="hud-icon-play" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5z"/></svg>`;
 
 /** Data sources credited in the menu: locale key under `credit`, and the page each links to. */
 const CREDITS: [key: string, url: string][] = [
@@ -57,6 +79,20 @@ const CREDITS: [key: string, url: string][] = [
 /** The label names the ground this far ahead of the camera, where the view is centred. */
 const LABEL_LEAD = 700;
 const HINT_VISIBLE_MS = 9000;
+/** Locale keys under `intro.notes`, in the order they are listed. */
+const NOTES = ['load', 'music', 'flashing', 'fiction'];
+/** Loading-stage locale key under `loading`, by the percentage it starts at. */
+const LOADING_STAGES: [from: number, key: string][] = [
+  [0, 'ground'],
+  [5, 'city'],
+  [95, 'settle'],
+];
+const COPYRIGHT = '© 2026 libraz';
+/** Logo: the favicon's crescent moon and Tokyo Tower, without its tile. */
+const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 14 14" aria-hidden="true" focusable="false">
+<path class="overlay-mark-moon" d="M 1.765687 -5.734313 A 3 3 0 0 0 0.87868 -0.87868 A 3 3 0 0 0 5.734313 -1.765687 A 3 3 0 0 1 2.37868 -2.37868 A 3 3 0 0 1 1.765687 -5.734313 Z"/>
+<path class="overlay-mark-tower" d="M -2.5 -5.5 L -3.5 -5.5 L -3.54386 -5.017544 L -3.987805 -0.134146 L -4 0 L -6 6.5 L -4.590909 6.5 L -4.5 6.5 L -3 2.5 L -1.5 6.5 L -1.409091 6.5 L 0 6.5 L -2 0 L -2.012195 -0.134146 L -2.45614 -5.017544 L -2.5 -5.5 Z"/>
+</svg>`;
 const MENU_ID = 'hud-menu';
 /** Inputs a browser accepts as permission to start audio. */
 const MUSIC_GESTURES = ['pointerup', 'keydown'];
@@ -66,6 +102,11 @@ function element(tag: string, className: string, text = ''): HTMLElement {
   node.className = className;
   node.textContent = text;
   return node;
+}
+
+/** Parses a static SVG constant; the markup never contains outside data. */
+function svg(markup: string): Element {
+  return new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
 }
 
 function link(text: string, href: string): HTMLAnchorElement {
@@ -101,14 +142,27 @@ export class Hud {
   private readonly loadingProgress = element('div', 'overlay-progress');
   private readonly loadingFill = element('span', 'overlay-progress-fill');
   private readonly loadingValue = element('span', 'overlay-progress-value', '0%');
-  private readonly overlaySub = element('div', 'overlay-sub');
+  private readonly overlaySub = element('p', 'overlay-sub');
   private readonly overlayTitle = element('h1', 'overlay-title');
-  private readonly overlayStatus = element('div', 'overlay-status');
-  private readonly overlayCredit = element('div', 'overlay-credit');
+  private readonly overlayLead = element('p', 'overlay-lead');
+  private readonly startButton = element('button', 'overlay-start') as HTMLButtonElement;
+  private readonly startLabel = element('span', '');
+  private readonly overlayStatus = element('p', 'overlay-status');
+  private readonly notesHeading = element('h2', 'overlay-notes-heading');
+  private readonly notesList = element('ul', 'overlay-notes-list');
+  private readonly overlayLanguages = element('ul', 'overlay-languages');
+  private readonly overlayCredit = element('p', 'overlay-credit');
+  private loadingStage = '';
   private number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
   private readonly modeButton = element('button', 'hud-mode');
   private readonly musicButton = element('button', 'hud-music-button');
   private readonly menuButton = element('button', 'hud-menu-button');
+  private readonly pauseButton = element('button', 'hud-pause-button');
+  private readonly speedLabel = element('span', 'hud-menu-speed-label');
+  private readonly slowerButton = element('button', 'hud-menu-speed-button', '−');
+  private readonly fasterButton = element('button', 'hud-menu-speed-button', '+');
+  private readonly speedControl = element('div', 'hud-menu-speed');
+  private paused = false;
   private readonly menu = element('div', 'hud-menu');
   private readonly wireframeCheckbox = document.createElement('input');
   private readonly wireframeLabel = element('span', '');
@@ -124,32 +178,38 @@ export class Hud {
   private day = false;
   private lastAltitude = Number.NaN;
   private lastSpeed = Number.NaN;
-  private loadingPercent = 0;
+  /** Below any real value, so the first report always draws. */
+  private loadingPercent = -1;
   private pendingArea: Area | null = null;
 
-  /** `onToggleTime` runs when the day/night control is pressed. */
-  constructor(
-    parent: HTMLElement,
-    onToggleTime: () => void,
-    onWireframeChange: (enabled: boolean) => void,
-  ) {
+  constructor(parent: HTMLElement, actions: HudActions) {
     this.areaBlock.append(this.areaSub, this.areaName, this.stats);
     this.modeButton.setAttribute('type', 'button');
-    this.modeButton.addEventListener('click', onToggleTime);
+    this.modeButton.addEventListener('click', () => actions.toggleTime());
     this.musicButton.setAttribute('type', 'button');
     this.musicButton.addEventListener('click', () => this.toggleMusic());
+    this.pauseButton.setAttribute('type', 'button');
+    this.pauseButton.append(svg(PAUSE_ICON), svg(PLAY_ICON));
+    this.pauseButton.addEventListener('click', () => actions.togglePause());
     this.wireframeCheckbox.type = 'checkbox';
     this.wireframeCheckbox.addEventListener('change', () =>
-      onWireframeChange(this.wireframeCheckbox.checked),
+      actions.setWireframe(this.wireframeCheckbox.checked),
     );
     this.wireframeControl.append(this.wireframeCheckbox, this.wireframeLabel);
+    for (const [button, factor] of [
+      [this.slowerButton, 1 / SPEED_STEP],
+      [this.fasterButton, SPEED_STEP],
+    ] as const) {
+      button.setAttribute('type', 'button');
+      button.addEventListener('click', () => actions.adjustSpeed(factor));
+    }
+    this.speedControl.append(this.speedLabel, this.slowerButton, this.fasterButton);
 
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
-    corner.append(this.modeButton, this.musicButton, this.menuButton, this.menu);
+    corner.append(this.modeButton, this.musicButton, this.pauseButton, this.menuButton, this.menu);
     this.root.append(this.areaBlock, this.hints, corner);
 
-    const card = element('div', 'overlay-card');
     const loadingTrack = element('span', 'overlay-progress-track');
     this.loadingProgress.setAttribute('role', 'progressbar');
     this.loadingProgress.setAttribute('aria-valuemin', '0');
@@ -159,10 +219,12 @@ export class Hud {
     this.loadingValue.setAttribute('aria-hidden', 'true');
     loadingTrack.append(this.loadingFill);
     this.loadingProgress.append(loadingTrack, this.loadingValue);
-    card.append(this.overlaySub, this.overlayTitle, this.overlayStatus, this.loadingProgress);
-    this.overlay.append(card, this.overlayCredit);
+    this.buildOverlay(() => actions.start());
+    // The controls behind the opening card take no focus until it has gone.
+    this.root.inert = true;
     this.translate();
     parent.append(this.root, this.overlay);
+    this.startButton.focus();
 
     this.areaBlock.addEventListener('transitionend', () => this.swapArea());
   }
@@ -173,21 +235,105 @@ export class Hud {
     this.modeButton.textContent = t(day ? 'mode.toNight' : 'mode.toDay');
   }
 
+  /** Shows the pause control as the action it will take next. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.pauseButton.setAttribute('aria-pressed', String(paused));
+    this.pauseButton.setAttribute('aria-label', t(paused ? 'pause.resume' : 'pause.pause'));
+  }
+
   /** Reflects the renderer's wireframe state in the menu checkbox. */
   setWireframe(enabled: boolean): void {
     this.wireframeCheckbox.checked = enabled;
+  }
+
+  /** The start screen; the action slot holds the start button, then the loading status. */
+  private buildOverlay(onStart: () => void): void {
+    this.overlay.dataset.phase = 'intro';
+    this.overlay.setAttribute('role', 'dialog');
+    this.overlay.setAttribute('aria-modal', 'true');
+    this.overlay.setAttribute('aria-labelledby', 'overlay-title');
+    this.overlayTitle.id = 'overlay-title';
+
+    const photo = element('div', 'overlay-photo');
+    const mark = element('div', 'overlay-mark');
+    mark.append(svg(MARK_SVG));
+
+    const arrow = element('span', 'overlay-start-arrow', '→');
+    arrow.setAttribute('aria-hidden', 'true');
+    this.startButton.setAttribute('type', 'button');
+    this.startButton.append(this.startLabel, arrow);
+    this.startButton.addEventListener('click', () => {
+      if (this.overlay.dataset.phase !== 'intro') return;
+      this.overlay.dataset.phase = 'loading';
+      this.startButton.disabled = true;
+      this.setLoadingProgress(0);
+      // Inside the press, so no browser holds the music back for want of a gesture.
+      this.playMusic();
+      onStart();
+    });
+
+    const loading = element('div', 'overlay-loading');
+    this.overlayStatus.setAttribute('aria-live', 'polite');
+    loading.append(this.overlayStatus, this.loadingProgress);
+    const action = element('div', 'overlay-action');
+    action.append(this.startButton, loading);
+
+    const body = element('div', 'overlay-body');
+    body.append(mark, this.overlaySub, this.overlayTitle, this.overlayLead, action);
+    const notes = element('section', 'overlay-notes');
+    notes.append(this.notesHeading, this.notesList);
+    const copyright = element('p', 'overlay-copyright', COPYRIGHT);
+    const foot = element('footer', 'overlay-foot');
+    foot.append(this.overlayCredit, copyright);
+
+    this.overlay.append(photo, this.overlayLanguages, body, notes, foot);
+  }
+
+  /** One link per language; a plain press switches in place and keeps focus in `container`. */
+  private languageLinks(container: () => HTMLElement): HTMLAnchorElement[] {
+    return languages().map(({ code, name }) => {
+      const node = link(name, `?${LANGUAGE_PARAM}=${code}`);
+      node.lang = code;
+      if (code === language()) node.setAttribute('aria-current', 'true');
+      // The link still works when opened in a new tab.
+      node.addEventListener('click', (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        void this.switchLanguage(code, container);
+      });
+      return node;
+    });
   }
 
   /** Writes every piece of text in the current language; runs again when it changes. */
   private translate(): void {
     this.number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
     this.hints.replaceChildren(...HINTS.map((key) => element('li', '', t(`hint.${key}`))));
-    this.loadingProgress.setAttribute('aria-label', t('loading'));
+    this.loadingProgress.setAttribute('aria-label', t('loading.label'));
     this.overlaySub.textContent = t('subtitle');
     this.overlayTitle.textContent = t('title');
-    this.overlayStatus.textContent = t('loading');
+    this.overlayLead.textContent = t('intro.lead');
+    this.startLabel.textContent = t('intro.start');
+    this.notesHeading.textContent = t('intro.notesHeading');
+    this.notesList.replaceChildren(
+      ...NOTES.map((key) => element('li', '', t(`intro.notes.${key}`))),
+    );
+    this.overlayLanguages.replaceChildren(
+      ...this.languageLinks(() => this.overlayLanguages).map((node) => {
+        const row = element('li', '');
+        row.append(node);
+        return row;
+      }),
+    );
+    this.overlayLanguages.setAttribute('aria-label', t('menu.language'));
+    if (this.loadingStage) this.overlayStatus.textContent = t(`loading.${this.loadingStage}`);
     this.overlayCredit.textContent = t('credit.short');
     this.wireframeLabel.textContent = t('hint.wireframe');
+    this.speedLabel.textContent = t('menu.speed');
+    this.slowerButton.setAttribute('aria-label', t('speed.slower'));
+    this.fasterButton.setAttribute('aria-label', t('speed.faster'));
+    this.setPaused(this.paused);
     this.menuButton.setAttribute('aria-label', t('menu.label'));
     this.updateMusicButton();
     this.fillMenu();
@@ -281,31 +427,23 @@ export class Hud {
       node.rel = 'noopener';
       return node;
     });
-    const choices = languages().map(({ code, name }) => {
-      const node = link(name, `?${LANGUAGE_PARAM}=${code}`);
-      node.lang = code;
-      if (code === language()) node.setAttribute('aria-current', 'true');
-      // The link still works when opened in a new tab; a plain press switches in place.
-      node.addEventListener('click', (event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-        event.preventDefault();
-        void this.switchLanguage(code);
-      });
-      return node;
-    });
+    const choices = this.languageLinks(() => this.menu);
     this.menu.replaceChildren(
-      section(t('menu.controls'), list('hud-menu-controls', [...controls, this.wireframeControl])),
+      section(
+        t('menu.controls'),
+        list('hud-menu-controls', [...controls, this.speedControl, this.wireframeControl]),
+      ),
       section(t('menu.data'), list('hud-menu-links', credits)),
       section(t('menu.language'), list('hud-menu-languages', choices)),
     );
   }
 
-  private async switchLanguage(code: string): Promise<void> {
+  private async switchLanguage(code: string, container: () => HTMLElement): Promise<void> {
     if (code === language()) return;
     await setLanguage(code);
     this.translate();
     // The pressed link was rebuilt; focus moves to its replacement.
-    this.menu.querySelector<HTMLElement>('[aria-current]')?.focus();
+    container().querySelector<HTMLElement>('[aria-current]')?.focus();
   }
 
   private setMenuOpen(open: boolean): void {
@@ -325,13 +463,18 @@ export class Hud {
     this.loadingProgress.setAttribute('aria-valuenow', String(value));
     this.loadingFill.style.transform = `scaleX(${value / 100})`;
     this.loadingValue.textContent = `${value}%`;
+    const stage = LOADING_STAGES.findLast(([from]) => value >= from)?.[1] ?? '';
+    if (stage === this.loadingStage) return;
+    this.loadingStage = stage;
+    this.overlayStatus.textContent = t(`loading.${stage}`);
   }
 
-  /** Fades the title card out once the first buildings are on screen. */
+  /** Fades the opening card out once the first buildings are on screen. */
   reveal(): void {
     this.setLoadingProgress(100);
-    this.overlay.classList.add('is-hidden');
-    this.playMusic();
+    this.overlay.dataset.phase = 'done';
+    this.overlay.inert = true;
+    this.root.inert = false;
     window.setTimeout(() => this.hints.classList.add('is-hidden'), HINT_VISIBLE_MS);
   }
 

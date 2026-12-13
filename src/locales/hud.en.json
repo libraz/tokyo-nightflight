@@ -6,7 +6,23 @@
   },
   "title": "Tokyo Night Flight",
   "subtitle": "東京夜間飛行",
-  "loading": "Loading the city",
+  "loading": {
+    "label": "Loading the city",
+    "ground": "Loading the terrain",
+    "city": "Loading the city",
+    "settle": "Settling the night view"
+  },
+  "intro": {
+    "lead": "Fly over central Tokyo at night in your browser. The buildings are the real ones, streamed from Japan's PLATEAU 3D city model.",
+    "start": "Take off",
+    "notesHeading": "Before you start",
+    "notes": {
+      "load": "Uses a lot of GPU and memory. On a laptop, plug in the power.",
+      "music": "Background music starts with the flight. The button at the bottom right stops it.",
+      "flashing": "Contains flashing lights.",
+      "fiction": "The terrain and buildings come from real data, but parts of the city are dramatised and differ from the real streets."
+    }
+  },
   "stats": "Altitude {{altitude}} m · {{speed}} km/h",
   "hint": {
     "look": "Drag — look around",
@@ -15,7 +31,9 @@
     "time": "T — day / night",
     "reset": "Double-click — reset view",
     "hud": "H — hide text",
-    "wireframe": "W — wireframe rendering"
+    "wireframe": "W — wireframe rendering",
+    "pinch": "Pinch — speed",
+    "doubleTap": "Double-tap — reset view"
   },
   "mode": {
     "toDay": "Switch to day",
@@ -27,11 +45,20 @@
     "play": "Play background music",
     "pause": "Pause background music"
   },
+  "pause": {
+    "pause": "Pause",
+    "resume": "Resume"
+  },
+  "speed": {
+    "slower": "Slower",
+    "faster": "Faster"
+  },
   "menu": {
     "label": "Menu",
     "controls": "Controls",
     "data": "Data",
-    "language": "Language"
+    "language": "Language",
+    "speed": "Speed"
   },
   "credit": {
     "short": "Data: PLATEAU (MLIT Japan) · © OpenStreetMap contributors · GSI Japan",

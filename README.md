@@ -52,17 +52,21 @@ yarn tiles      # mirror the PLATEAU tiles to storage of your own
 
 The page does not load buildings from PLATEAU directly. `yarn tiles` downloads the tilesets once, repacks them into what the page needs (geometry re-encoded with shared vertices, textures scaled down to the size they are drawn at, attributes the page never reads dropped), gzips them, and uploads the result with rclone; `src/datasets.ts` points at that copy. Run it only to host a copy of your own, and see the header of `scripts/mirror-tiles.ts` for the steps.
 
-| Input        | Action                     |
-| ------------ | -------------------------- |
-| Drag         | Look around                |
-| Double-click | Reset the view             |
-| Wheel        | Change speed               |
-| Space        | Pause                      |
-| T            | Switch day and night       |
-| H            | Hide or show the text      |
-| W            | Toggle wireframe rendering |
+The page opens on a start screen with a short description and a few notes; nothing heavy loads until you press Take off.
 
-Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the flight; where the browser blocks sound until the page is used, it starts on the first click, tap or key press. The track was generated with Suno and normalized to −23 LUFS with libsonare.
+| Input                     | Action                     |
+| ------------------------- | -------------------------- |
+| Drag                      | Look around                |
+| Double-click / double-tap | Reset the view             |
+| Wheel / pinch             | Change speed               |
+| Space / pause button      | Pause                      |
+| T                         | Switch day and night       |
+| H                         | Hide or show the text      |
+| W                         | Toggle wireframe rendering |
+
+On phones and tablets the page renders fewer pixels and keeps a smaller tile cache. The menu also has buttons for speed and a wireframe switch.
+
+Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the Take off press and is on by default. The track was generated with Suno and normalized to −23 LUFS with libsonare.
 
 The menu button in the corner lists these controls and the data credits, and switches language. Text is English or Japanese, following the browser; `?lang=ja` or `?lang=en` in the URL picks one.
 
