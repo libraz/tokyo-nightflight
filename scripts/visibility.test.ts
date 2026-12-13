@@ -27,7 +27,7 @@ test('park lights and ground shading fade independently and only bulbs reflect',
   const u = { uNightSky: { value: 1 }, uLights: { value: 1 } } as SharedUniforms;
   const park = createPark(u, {
     trees: [1, 1],
-    lamps: [2, 2],
+    lamps: [-20, 2], // Outside the unlit part of Hibiya Park.
     surfaces: [{ x: 0, z: 0, size: 2, step: 2, runs: [17] }],
   });
   park.updateMatrixWorld();

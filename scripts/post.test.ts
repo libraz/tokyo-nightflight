@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { createPost } from '../src/post.ts';
+import { createPost, createSceneTarget } from '../src/post.ts';
 
 function mockRenderer(failOnFullscreen = false, supportsPackedHdr = true) {
   const previous = new THREE.WebGLRenderTarget(8, 8);
@@ -53,6 +53,24 @@ function mockRenderer(failOnFullscreen = false, supportsPackedHdr = true) {
   } as unknown as THREE.WebGLRenderer;
   return { renderer, previous, scene, renders, current: () => current };
 }
+
+test('the small startup target matches the visible multisampled scene', () => {
+  const mock = mockRenderer();
+  const post = createPost(mock.renderer, mock.scene, new THREE.PerspectiveCamera());
+  post.render(0, 1, 0.3, 1);
+  const target = mock.renders[0].target;
+  assert.ok(target);
+  const warm = createSceneTarget(4, 4);
+  assert.equal(warm.width, 4);
+  assert.equal(warm.height, 4);
+  assert.equal(warm.samples, 4);
+  assert.equal(warm.samples, target.samples);
+  assert.equal(warm.texture.type, target.texture.type);
+  assert.equal(warm.stencilBuffer, target.stencilBuffer);
+  assert.equal(warm.resolveDepthBuffer, false);
+  assert.equal(warm.resolveStencilBuffer, false);
+  warm.dispose();
+});
 
 test('bloom reuses its first blur target and fullscreen draws overwrite without clearing', () => {
   const mock = mockRenderer();
@@ -130,4 +148,26 @@ test('night light spread is enabled only by the night uniform without adding a r
   assert.ok(dayGrade);
   assert.equal(dayGrade.uniforms.uNightSky.value, 0);
   assert.equal(fullscreen.length, passCount);
+});
+
+test('fractional scaling only resizes the HDR target when drawing buffer pixels change', () => {
+  const mock = mockRenderer();
+  const post = createPost(mock.renderer, mock.scene, new THREE.PerspectiveCamera());
+  post.setSize(1279, 721, 0.85);
+  post.render(1, 1, 0.3, 1);
+  const target = mock.renders[0].target;
+  assert.ok(target);
+  assert.equal(target.width, Math.floor(1279 * 0.85));
+  assert.equal(target.height, Math.floor(721 * 0.85));
+  assert.equal(mock.renders[1].target?.width, Math.round(target.width / 2));
+  assert.equal(mock.renders[1].target?.height, Math.round(target.height / 2));
+
+  let disposed = false;
+  target.addEventListener('dispose', () => {
+    disposed = true;
+  });
+  post.setSize(1279, 721, 0.85001);
+  assert.equal(disposed, false);
+  post.setSize(1279, 721, 0.86);
+  assert.equal(disposed, true);
 });

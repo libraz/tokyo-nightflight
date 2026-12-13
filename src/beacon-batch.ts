@@ -18,6 +18,18 @@ function makeGeometry(capacity: number): THREE.BufferGeometry {
   return geometry;
 }
 
+function mergeUpdateRange(attribute: THREE.BufferAttribute, start: number, end: number): void {
+  start *= attribute.itemSize;
+  end *= attribute.itemSize;
+  for (const range of attribute.updateRanges) {
+    start = Math.min(start, range.start);
+    end = Math.max(end, range.start + range.count);
+  }
+  attribute.clearUpdateRanges();
+  if (end > start) attribute.addUpdateRange(start, end - start);
+  attribute.needsUpdate = true;
+}
+
 /** Combines visible tile roof lights into one draw while preserving tile culling. */
 export class BeaconBatch {
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.Material>;
@@ -80,14 +92,18 @@ export class BeaconBatch {
     const selected = this.selected;
     let tiles = 0;
     let count = 0;
-    let changed = false;
+    let firstChanged = -1;
+    let prefixCount = 0;
     if (this.intensity.value > 0) {
       for (const [scene, source] of this.active) {
         // Water temporarily hides distant tile scenes while drawing the reflection.
         if (!scene.visible || !source.culler.intersectsFrustum(frustum)) continue;
         if (selected[tiles] !== source) {
+          if (firstChanged < 0) {
+            firstChanged = tiles;
+            prefixCount = count;
+          }
           selected[tiles] = source;
-          changed = true;
         }
         tiles++;
         count += source.phases.length;
@@ -96,29 +112,28 @@ export class BeaconBatch {
 
     // If only the tail disappeared, the existing GPU prefix is still correct.
     selected.length = tiles;
-    if (count > this.capacity) this.grow(count);
+    if (count > this.capacity) {
+      this.grow(count);
+      firstChanged = 0;
+      prefixCount = 0;
+    }
     const geometry = this.points.geometry;
     geometry.setDrawRange(0, count);
-    if (!changed) return count > 0;
+    if (firstChanged < 0) return count > 0;
 
     const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
     const phases = geometry.getAttribute('aPhase') as THREE.BufferAttribute;
     const positionArray = positions.array as Float32Array;
     const phaseArray = phases.array as Float32Array;
-    let positionOffset = 0;
-    let phaseOffset = 0;
-    for (const source of selected) {
-      positionArray.set(source.positions, positionOffset);
-      phaseArray.set(source.phases, phaseOffset);
-      positionOffset += source.positions.length;
-      phaseOffset += source.phases.length;
+    let offset = prefixCount;
+    for (let i = firstChanged; i < selected.length; i++) {
+      const source = selected[i];
+      positionArray.set(source.positions, offset * 3);
+      phaseArray.set(source.phases, offset);
+      offset += source.phases.length;
     }
-    positions.clearUpdateRanges();
-    phases.clearUpdateRanges();
-    positions.addUpdateRange(0, positionOffset);
-    phases.addUpdateRange(0, phaseOffset);
-    positions.needsUpdate = true;
-    phases.needsUpdate = true;
+    mergeUpdateRange(positions, prefixCount, count);
+    mergeUpdateRange(phases, prefixCount, count);
     return true;
   }
 

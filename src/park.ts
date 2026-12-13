@@ -229,25 +229,66 @@ varying vec2 vUv;
 void main(){
   vPos = (instanceMatrix * vec4(position,1.0)).xyz;
   vNormal = normalize(mat3(instanceMatrix) * normal);
-  vFace = vec3(0.0);
-  // Round the light across the crowns without adding geometry. Trunks and
-  // lamp poles have a sub-metre radius and keep their cylindrical normals.
+  // Round the light across crowns without adding geometry.
   mat3 basis = mat3(instanceMatrix);
-  if (length(basis[0]) > 1.0) {
-    float radialWeight = 0.87 * uNightSky;
-    vFace = vNormal * (1.0 - radialWeight);
-    vNormal = vec3(0.0);
-    if (radialWeight > 0.0) {
-      vec3 scale2 = vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
-      vec3 radial = normalize(basis * (position / scale2));
-      vNormal = radial * radialWeight;
-    }
+  float radialWeight = 0.87 * uNightSky;
+  vFace = vNormal * (1.0 - radialWeight);
+  vNormal = vec3(0.0);
+  if (radialWeight > 0.0) {
+    vec3 scale2 = vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
+    vec3 radial = normalize(basis * (position / scale2));
+    vNormal = radial * radialWeight;
   }
   vColor = instanceColor;
   vUv = uv;
   gl_Position = projectionMatrix * viewMatrix * vec4(vPos,1.0);
 }
 `;
+
+// Upright cylinders need just their base X/Z, height and a lamp flag.
+const stemVertex = /* glsl */ `
+attribute vec4 aStem;
+varying vec3 vPos;
+varying vec3 vNormal;
+flat varying vec3 vFace;
+varying vec3 vColor;
+void main(){
+  bool lamp = aStem.w > 0.5;
+  float width = lamp ? 0.35 : 1.0;
+  vec3 scale = vec3(width, aStem.y, width);
+  vPos = position * scale + vec3(aStem.x, aStem.y * 0.5, aStem.z);
+  vNormal = normalize(normal * scale);
+  vFace = vec3(0.0);
+  vColor = vec3(0.12, lamp ? 0.13 : 0.08, 0.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos,1.0);
+}
+`;
+
+// Park vertices are already in city space. A 900 m cell's sphere extends
+// hundreds of metres above the trees, especially wasteful in the mirror.
+function cullParkCell(mesh: THREE.Mesh, bounds: THREE.Box3): void {
+  mesh.intersectsFrustum = (frustum) =>
+    frustum.intersectsObject(mesh) && frustum.intersectsBox(bounds);
+}
+
+function stemGeometry(
+  cylinder: THREE.CylinderGeometry,
+  data: Float32Array,
+): THREE.InstancedBufferGeometry {
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setIndex(cylinder.index);
+  geometry.setAttribute('position', cylinder.getAttribute('position'));
+  geometry.setAttribute('normal', cylinder.getAttribute('normal'));
+  const stems = new THREE.InstancedBufferAttribute(data, 4);
+  geometry.setAttribute('aStem', stems);
+  geometry.instanceCount = stems.count;
+  // Three cannot infer the cell bounds from a custom instance attribute.
+  const bounds = new THREE.Box3().setFromBufferAttribute(stems);
+  bounds.min.y = 0;
+  geometry.boundingBox = bounds.expandByScalar(cylinder.parameters.radiusBottom + 0.01);
+  geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+  return geometry;
+}
 
 const foliage = /* glsl */ `
 ${ATMOSPHERE_GLSL}
@@ -502,6 +543,11 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
     vertexShader: vertex,
     fragmentShader: foliage,
   });
+  const stemMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: stemVertex,
+    fragmentShader: foliage,
+  });
   const glow = { uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
   const pavement = new THREE.ShaderMaterial({
     ...glow,
@@ -541,12 +587,15 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
   // Index lit lamps by their reach, independently of the 900 m draw batches.
   // The closest pole may be switched off, or across a batch boundary.
   const lamps = new Map<string, { x: number; z: number; power: number }[]>();
+  const lampPowers = new Map<Samples, number[]>();
   const reach = 30;
   for (const cell of cells.values()) {
+    const powers: number[] = [];
     for (let i = 0; i < cell.lamps.length; i += 2) {
       const x = cell.lamps[i],
         z = cell.lamps[i + 1];
       const power = pathLight(x, z);
+      powers.push(power);
       if (!power) continue;
       const lamp = { x, z, power };
       const cx = Math.floor(x / reach),
@@ -560,6 +609,7 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
         }
       }
     }
+    lampPowers.set(cell, powers);
   }
   const obj = new THREE.Object3D();
   const tint = new THREE.Color();
@@ -574,12 +624,10 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
     const cellGroup = id === 'diet' ? dietGroup : group;
     // Preserve the placement RNG sequence for all other parks and daylight.
     const n = cell.lamps.length / 2;
-    const power = Array.from({ length: n }, (_, i) =>
-      pathLight(cell.lamps[2 * i], cell.lamps[2 * i + 1]),
-    );
+    const power = lampPowers.get(cell) ?? [];
     const count = cell.trees.length / 2;
     // Tree trunks and lamp poles share the same geometry and opaque material.
-    const stems = new THREE.InstancedMesh(trunk, trees, count + n);
+    const stemData = new Float32Array(4 * (count + n));
     if (count) {
       const crowns = new THREE.InstancedMesh(canopy, trees, count);
       for (let i = 0; i < count; i++) {
@@ -588,13 +636,10 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
         const scale = id === 'shibaura' ? 0.71 : 1;
         const r = (3.2 + random() * 3.3) * scale;
         const y = 3.5 * scale + r * (0.7 + 0.55 * random());
-        obj.position.set(x, y / 2, z);
-        obj.scale.set(1, y, 1);
-        obj.rotation.set(0, 0, 0);
-        obj.updateMatrix();
-        stems.setMatrixAt(i, obj.matrix);
-        stems.setColorAt(i, tint.setRGB(0.12, 0.08, 0));
-        obj.position.y = y;
+        stemData[4 * i] = x;
+        stemData[4 * i + 1] = y;
+        stemData[4 * i + 2] = z;
+        obj.position.set(x, y, z);
         obj.scale.set(r, r * (0.75 + random() * 0.51), r * (0.77 + random() * 0.45));
         obj.rotation.set(random() * 0.45, random() * 6.28, random() * 0.3);
         obj.updateMatrix();
@@ -616,36 +661,48 @@ export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group
           ),
         );
       }
+      crowns.computeBoundingBox();
+      if (crowns.boundingBox) cullParkCell(crowns, crowns.boundingBox.expandByScalar(0.01));
       if (id === 'diet') crowns.name = 'Diet garden trees';
       cellGroup.add(crowns);
     }
+    for (let i = 0; i < n; i++) {
+      const offset = 4 * (count + i);
+      stemData[offset] = cell.lamps[2 * i];
+      stemData[offset + 1] = 3.6;
+      stemData[offset + 2] = cell.lamps[2 * i + 1];
+      stemData[offset + 3] = 1;
+    }
+    const stems = new THREE.Mesh(stemGeometry(trunk, stemData), stemMaterial);
+    if (stems.geometry.boundingBox) cullParkCell(stems, stems.geometry.boundingBox);
     if (id === 'diet') stems.name = 'Diet garden trunks and lamps';
     cellGroup.add(stems);
     if (!n) continue;
-    const pools = new THREE.InstancedMesh(plane, pavement, n);
+    const litCount = power.reduce((sum, value) => sum + Number(value > 0), 0);
+    const pools = litCount ? new THREE.InstancedMesh(plane, pavement, litCount) : null;
     const positions: number[] = [],
       colors: number[] = [];
+    let litIndex = 0;
     for (let i = 0; i < n; i++) {
       const x = cell.lamps[i * 2],
         z = cell.lamps[i * 2 + 1];
-      obj.position.set(x, 1.8, z);
-      obj.rotation.set(0, 0, 0);
-      obj.scale.set(0.35, 3.6, 0.35);
-      obj.updateMatrix();
-      stems.setMatrixAt(count + i, obj.matrix);
-      stems.setColorAt(count + i, tint.setRGB(0.12, 0.13, 0));
       obj.position.set(x, 0.12, z);
       obj.rotation.set(0, random() * 6.28, 0);
       obj.scale.set(23 + random() * 13, 1, 19 + random() * 12);
-      obj.updateMatrix();
-      pools.setMatrixAt(i, obj.matrix);
+      // Even dark lamps consume the same random samples, keeping later cells stable.
       tint
         .setRGB(1, 0.56 + random() * 0.2, 0.22 + random() * 0.16)
         .multiplyScalar(0.46 + random() * 0.54);
-      colors.push(tint.r * power[i], tint.g * power[i], tint.b * power[i]);
-      pools.setColorAt(i, tint.multiplyScalar(power[i] ** 2));
-      positions.push(x, 3.6, z);
+      if (pools && power[i] > 0) {
+        obj.updateMatrix();
+        pools.setMatrixAt(litIndex, obj.matrix);
+        colors.push(tint.r * power[i], tint.g * power[i], tint.b * power[i]);
+        pools.setColorAt(litIndex, tint.multiplyScalar(power[i] ** 2));
+        positions.push(x, 3.6, z);
+        litIndex++;
+      }
     }
+    if (!pools) continue;
     const lights = new THREE.BufferGeometry();
     lights.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     lights.setAttribute('tint', new THREE.Float32BufferAttribute(colors, 3));

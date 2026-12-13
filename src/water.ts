@@ -23,6 +23,10 @@ import { createDrawRangeCuller, cullLightRows } from './visibility.ts';
 const REFLECTION_SCALE = 0.5;
 /** The mirrored view is redrawn once every this many frames. */
 const REFLECTION_INTERVAL = 2;
+/** At a settled full night, refresh reflections at about 15 Hz on a 60 Hz display. */
+const NIGHT_REFLECTION_INTERVAL = 1 / 15;
+const FAST_REFLECTION_DISTANCE = 4.5;
+const MIN_FAST_REFLECTION_QUATERNION_DOT = Math.cos(THREE.MathUtils.degToRad(0.5) / 2);
 /** Side of the cells that record where water is, in metres. */
 const CELL_SIZE = 400;
 /** Below this share of the view the water falls back to reflecting plain sky. */
@@ -185,8 +189,10 @@ void main() {
     float spacing = 2.0 * length(spread * vec2(textureSize(uReflection, 0))) / float(TAPS);
     float lod = clamp(log2(max(spacing, 1.0)) - 0.65, 0.0, 3.0);
     // The same fine ripple patch breaks up a whole stretch of reflected light.
-    float ripple = valueNoise(vPos.xz / 8.0 + vec2(uTime * 0.24, 0.0)) - 0.5;
-    uv += rise * (ripple * roughness * uFov.y * (1.0 - smoothstep(3.0, 12.0, footprint)));
+    if (footprint < 12.0) {
+      float ripple = valueNoise(vPos.xz / 8.0 + vec2(uTime * 0.24, 0.0)) - 0.5;
+      uv += rise * (ripple * roughness * uFov.y * (1.0 - smoothstep(3.0, 12.0, footprint)));
+    }
     // Short crests moving through a light path break its reflection into
     // bright fragments. Filter the crests away when they become subpixel.
     float crest = 0.0;
@@ -197,8 +203,10 @@ void main() {
         * (1.0 - smoothstep(0.4, 1.9, footprint)) * uNightSky;
       // Smaller wavelets break up the broad swells near a reflected pier.
       // Advect in world space and fade before the wavelets become subpixel.
-      float wavelet = valueNoise(windUV.yx / vec2(0.75, 1.85) - vec2(uTime * 0.49, 0.0)) - 0.5;
-      crest += 1.35 * wavelet * (1.0 - smoothstep(0.35, 1.6, footprint)) * uNightSky;
+      if (footprint < 1.6) {
+        float wavelet = valueNoise(windUV.yx / vec2(0.75, 1.85) - vec2(uTime * 0.49, 0.0)) - 0.5;
+        crest += 1.35 * wavelet * (1.0 - smoothstep(0.35, 1.6, footprint)) * uNightSky;
+      }
       uv += spread * (0.95 * crest);
     }
     // Across the viewing plane, slope variation projects more narrowly at
@@ -480,6 +488,27 @@ function reflectionFilter(source: THREE.Texture): FullScreenQuad {
   );
 }
 
+// Both reflection passes read only RGB. Packed HDR halves color storage.
+function configureMirrorColor(
+  renderer: THREE.WebGLRenderer,
+  target: THREE.WebGLRenderTarget,
+  filtered: THREE.WebGLRenderTarget,
+): void {
+  if (!renderer.extensions?.has('EXT_color_buffer_float')) return;
+  filtered.texture.format = THREE.RGBFormat;
+  filtered.texture.type = THREE.UnsignedInt101111Type;
+
+  // The sample-count query covers standard renderbuffers, not direct multisampled textures.
+  if (renderer.extensions.has('WEBGL_multisampled_render_to_texture')) return;
+  const gl = renderer.getContext();
+  if (!('getInternalformatParameter' in gl)) return;
+  const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES);
+  if (counts?.includes(target.samples)) {
+    target.texture.format = THREE.RGBFormat;
+    target.texture.type = THREE.UnsignedInt101111Type;
+  }
+}
+
 export class Water {
   readonly group = new THREE.Group();
   private readonly surface = new THREE.Group();
@@ -502,8 +531,12 @@ export class Water {
   private readonly viewProjection = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), CELL_SIZE * 0.75);
   private readonly hiddenVisibility: boolean[] = [];
+  private readonly lastViewPosition = new THREE.Vector3();
+  private readonly lastViewQuaternion = new THREE.Quaternion();
   private frame = 0;
   private refresh = false;
+  private reflectionFormatConfigured = false;
+  private lastViewTime = Number.NEGATIVE_INFINITY;
 
   constructor(data: WaterData, uniforms: SharedUniforms) {
     this.target = new THREE.WebGLRenderTarget(4, 4, {
@@ -646,14 +679,39 @@ export class Water {
     reach: number,
     force = false,
   ): void {
+    // Configure before the filtered texture can be sampled by the main water pass.
+    // WebGL fixes a texture's storage format when it is first initialized.
+    if (!this.reflectionFormatConfigured) {
+      configureMirrorColor(renderer, this.target, this.filtered);
+      this.reflectionFormatConfigured = true;
+    }
+
     if (force) this.frame = 0;
     const scheduled = this.frame++ % REFLECTION_INTERVAL === 0;
     const refresh = this.refresh;
     this.refresh = false;
     if (!scheduled && !refresh) return;
+    const night = this.material.uniforms.uNightSky.value === 1;
+    const time = this.material.uniforms.uTime.value;
+    if (
+      !force &&
+      !refresh &&
+      night &&
+      time - this.lastViewTime + 1e-6 < NIGHT_REFLECTION_INTERVAL
+    ) {
+      const fast =
+        camera.position.distanceToSquared(this.lastViewPosition) >
+          FAST_REFLECTION_DISTANCE * FAST_REFLECTION_DISTANCE ||
+        Math.abs(camera.quaternion.dot(this.lastViewQuaternion)) <
+          MIN_FAST_REFLECTION_QUATERNION_DOT;
+      if (!fast) return;
+    }
     const inView = this.hasVisibleWater(camera, reach);
     this.material.uniforms.uMirror.value = inView ? 1 : 0;
-    if (!inView) return;
+    if (!inView) {
+      this.rememberView(camera, time);
+      return;
+    }
     const hidden = getHidden();
     const visibility = this.hiddenVisibility;
     visibility.length = hidden.length;
@@ -709,5 +767,12 @@ export class Water {
       for (let i = 0; i < hidden.length; i++) hidden[i].visible = visibility[i];
       renderer.setRenderTarget(previousTarget);
     }
+    this.rememberView(camera, time);
+  }
+
+  private rememberView(camera: THREE.PerspectiveCamera, time: number): void {
+    this.lastViewTime = time;
+    this.lastViewPosition.copy(camera.position);
+    this.lastViewQuaternion.copy(camera.quaternion);
   }
 }

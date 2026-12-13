@@ -154,6 +154,70 @@ test('buffers grow geometrically, update only written ranges and skip identical 
   assert.equal(batch.points.geometry.drawRange.count, 0);
 });
 
+test('same-count source swaps upload only the changed suffix and merge pending ranges', () => {
+  const { batch, frustum } = setup();
+  const west = new THREE.Group();
+  const east = new THREE.Group();
+  const replacement = new THREE.Group();
+  batch.set(west, ...source([-2, 0, 0], [0]));
+  batch.set(east, ...source([2, 0, 0], [-0.25]));
+  batch.setVisible(west, true);
+  batch.setVisible(east, true);
+  assert.equal(batch.points.intersectsFrustum(frustum), true);
+
+  const positions = batch.points.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const phases = batch.points.geometry.getAttribute('aPhase') as THREE.BufferAttribute;
+  positions.clearUpdateRanges();
+  phases.clearUpdateRanges();
+  east.visible = false;
+  batch.set(replacement, ...source([0, 1, 0], [0.25]));
+  batch.setVisible(replacement, true);
+
+  assert.equal(batch.points.intersectsFrustum(frustum), true);
+  assert.equal(batch.points.geometry.drawRange.count, 2, 'the source swap keeps the draw count');
+  assert.deepEqual(positions.updateRanges, [{ start: 3, count: 3 }]);
+  assert.deepEqual(phases.updateRanges, [{ start: 1, count: 1 }]);
+  assert.deepEqual(Array.from(positions.array.slice(0, 6)), [-2, 0, 0, 0, 1, 0]);
+
+  west.visible = false;
+  assert.equal(batch.points.intersectsFrustum(frustum), true);
+  assert.deepEqual(
+    positions.updateRanges,
+    [{ start: 0, count: 6 }],
+    'a new write keeps the earlier unconsumed suffix upload',
+  );
+  assert.deepEqual(phases.updateRanges, [{ start: 0, count: 2 }]);
+});
+
+test('growth after a partial selection change rewrites the full selected batch', () => {
+  const { batch, frustum } = setup();
+  const first = new THREE.Group();
+  const second = new THREE.Group();
+  const firstPositions = new Float32Array(250 * 3);
+  const firstPhases = new Float32Array(250).fill(-1);
+  batch.set(first, firstPositions, firstPhases);
+  batch.setVisible(first, true);
+  assert.equal(batch.points.intersectsFrustum(frustum), true);
+
+  const oldGeometry = batch.points.geometry;
+  const secondPositions = new Float32Array(10 * 3).fill(1);
+  const secondPhases = new Float32Array(10).fill(-1);
+  batch.set(second, secondPositions, secondPhases);
+  batch.setVisible(second, true);
+  assert.equal(batch.points.intersectsFrustum(frustum), true);
+
+  assert.notEqual(batch.points.geometry, oldGeometry);
+  assert.equal(batch.points.geometry.drawRange.count, 260);
+  assert.deepEqual(
+    (batch.points.geometry.getAttribute('position') as THREE.BufferAttribute).updateRanges,
+    [{ start: 0, count: 260 * 3 }],
+  );
+  assert.deepEqual(
+    (batch.points.geometry.getAttribute('aPhase') as THREE.BufferAttribute).updateRanges,
+    [{ start: 0, count: 260 }],
+  );
+});
+
 test('invalid source lengths are rejected', () => {
   const { batch } = setup();
   assert.throws(

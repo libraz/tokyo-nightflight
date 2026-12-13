@@ -192,3 +192,113 @@ test('aerial imagery prunes covered cells and restores them when coverage change
     'newly targeted tiles compute coverage from their own neighbours',
   );
 });
+
+test('route preview prefetches bounded photos without displaying them before promotion', (t) => {
+  const uniforms = { uDaylight: { value: 1 } } as SharedUniforms;
+  const camera = new PerspectiveCamera();
+  const preview = new PerspectiveCamera();
+  preview.position.set(2_000, 500, 0);
+  camera.updateMatrixWorld(true);
+  preview.updateMatrixWorld(true);
+  const layer = new Imagery(uniforms, new Vector4(), 1);
+  const currentLoads = 343;
+  const requested: string[] = [];
+  const pending = new Map<string, () => void>();
+  const load: TextureLoader['load'] = (url, onLoad) => {
+    const key = url
+      .split('/')
+      .slice(-3)
+      .join('/')
+      .replace(/\.jpg$/, '');
+    const texture = new Texture<HTMLImageElement>();
+    texture.name = key;
+    requested.push(key);
+    if (requested.length <= currentLoads) onLoad?.(texture);
+    else pending.set(key, () => onLoad?.(texture));
+    return texture;
+  };
+  t.mock.method(TextureLoader.prototype, 'load', load);
+
+  const meshFor = (key: string): Mesh | undefined =>
+    layer.group.children.find(
+      (object): object is Mesh =>
+        object instanceof Mesh &&
+        (object.material as ShaderMaterial).uniforms.uMap.value.name === key,
+    );
+
+  layer.update(camera, true, false, preview);
+  const prefetched = requested.slice(currentLoads);
+  assert.equal(prefetched.length, 2, 'only two speculative downloads run at once');
+  assert.ok(prefetched.every((key) => key.startsWith('16/') || key.startsWith('17/')));
+  assert.ok(
+    prefetched.every((key) => !meshFor(key)),
+    'pending photos are not drawn',
+  );
+
+  const firstPrefetch = prefetched[0];
+  while (pending.size > 0) {
+    const [key, finish] = pending.entries().next().value as [string, () => void];
+    pending.delete(key);
+    finish();
+    assert.ok(!meshFor(key), 'a completed preview photo remains hidden');
+    layer.update(camera, true, false, preview);
+  }
+  assert.equal(requested.length - currentLoads, 28, 'the forecast cache is capped at 28 photos');
+
+  layer.update(camera, true, false, preview);
+  assert.equal(requested.length - currentLoads, 28, 'a stationary preview does not reload tiles');
+  assert.ok(!meshFor(firstPrefetch), 'the first downloaded preview remains hidden');
+
+  layer.update(preview, true);
+  assert.ok(meshFor(firstPrefetch), 'a cached photo is shown after the flight reaches it');
+  assert.equal(requested.filter((key) => key === firstPrefetch).length, 1);
+});
+
+test('imagery does not prefetch without an active preview', (t) => {
+  const uniforms = { uDaylight: { value: 1 } } as SharedUniforms;
+  const camera = new PerspectiveCamera();
+  camera.updateMatrixWorld(true);
+  const layer = new Imagery(uniforms, new Vector4(), 1);
+  let requests = 0;
+  const load: TextureLoader['load'] = (url, onLoad) => {
+    const texture = new Texture<HTMLImageElement>();
+    texture.name = url;
+    requests++;
+    onLoad?.(texture);
+    return texture;
+  };
+  t.mock.method(TextureLoader.prototype, 'load', load);
+
+  layer.update(camera, true);
+  assert.equal(requests, 343, 'only the current seven imagery blocks are fetched');
+  layer.update(camera, false);
+  assert.equal(requests, 343, 'hidden imagery does not start additional requests');
+});
+
+test('failed previews get one foreground attempt, even when promoted in flight', (t) => {
+  const layer = new Imagery({ uDaylight: { value: 1 } } as SharedUniforms, new Vector4(), 1);
+  const camera = new PerspectiveCamera();
+  const preview = new PerspectiveCamera();
+  preview.position.x = 2000;
+  const requests: string[] = [];
+  const failures: (() => void)[] = [];
+  const load: TextureLoader['load'] = (url, onLoad, _onProgress, onError) => {
+    const texture = new Texture<HTMLImageElement>();
+    requests.push(url);
+    if (requests.length <= 343) onLoad?.(texture);
+    else failures.push(() => onError?.(new Error('unavailable')));
+    return texture;
+  };
+  t.mock.method(TextureLoader.prototype, 'load', load);
+  layer.update(camera, true, false, preview);
+  const speculative = requests.slice(343);
+  assert.equal(speculative.length, 2);
+  failures[0]();
+  layer.update(preview, true);
+  failures[1]();
+  for (let i = 0; i < 50; i++) {
+    for (const fail of failures.splice(2)) fail();
+    layer.update(preview, true);
+  }
+  for (const url of speculative) assert.equal(requests.filter((r) => r === url).length, 2);
+});

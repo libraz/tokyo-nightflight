@@ -44,6 +44,59 @@ test('city indices reserve 0xffff for primitive restart', () => {
   }
 });
 
+test('static building normals use normalized 16 bit storage', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(9, 3));
+  const source = new Float32Array([0, 0, 1, 0.6, -0.8, 0, 0, 0, 0]);
+  const normal = new THREE.BufferAttribute(source, 3);
+  normal.setUsage(THREE.StaticDrawUsage);
+  geometry.setAttribute('normal', normal);
+
+  optimizeBuildingGeometry(geometry, false);
+
+  const packed = geometry.getAttribute('normal');
+  assert.ok(packed instanceof THREE.BufferAttribute);
+  assert.ok(packed.array instanceof Int16Array);
+  assert.equal(packed.normalized, true);
+  assert.equal(packed.count, 3);
+  assert.equal(packed.usage, THREE.StaticDrawUsage);
+  assert.deepEqual(Array.from(packed.array), [0, 0, 32767, 19660, -26214, 0, 0, 0, 0]);
+  assert.equal(packed.getZ(0), 1);
+  assert.equal(packed.getX(2), 0);
+  optimizeBuildingGeometry(geometry, false);
+  assert.equal(geometry.getAttribute('normal'), packed, 'packing is idempotent');
+});
+
+test('building normals with unsupported layouts or values keep their source attribute', () => {
+  const attributes: THREE.BufferAttribute[] = [];
+  const outOfRange = new THREE.BufferAttribute(new Float32Array([0, 0, 1.01]), 3);
+  const nonFinite = new THREE.BufferAttribute(new Float32Array([0, Number.NaN, 1]), 3);
+  const dynamic = new THREE.BufferAttribute(new Float32Array([0, 0, 1]), 3);
+  dynamic.setUsage(THREE.DynamicDrawUsage);
+  const wrongItemSize = new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0]), 4);
+  const wrongCount = new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 0]), 3);
+  attributes.push(outOfRange, nonFinite, dynamic, wrongItemSize, wrongCount);
+
+  for (const normal of attributes) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(3, 3));
+    geometry.setAttribute('normal', normal);
+    optimizeBuildingGeometry(geometry, false);
+    assert.equal(geometry.getAttribute('normal'), normal);
+  }
+
+  const interleaved = new THREE.InterleavedBufferAttribute(
+    new THREE.InterleavedBuffer(new Float32Array([0, 0, 0, 0, 0, 1]), 6),
+    3,
+    3,
+  );
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(3, 3));
+  geometry.setAttribute('normal', interleaved);
+  optimizeBuildingGeometry(geometry, false);
+  assert.equal(geometry.getAttribute('normal'), interleaved);
+});
+
 test('city tile traversal skips unchanged views and responds to camera and loader changes', (t) => {
   const tilesets: TilesRenderer[] = [];
   t.mock.method(TilesRenderer.prototype, 'update', function (this: TilesRenderer) {
@@ -91,4 +144,291 @@ test('city tile traversal skips unchanged views and responds to camera and loade
     plugin.preprocessNode({} as Tile);
     assert.equal(plugin.doTilesNeedUpdate(), true);
   }
+});
+
+test('city registers one route preview camera per tileset and removes it on transition', (t) => {
+  t.mock.method(TilesRenderer.prototype, 'update', () => {});
+  const setCamera = t.mock.method(TilesRenderer.prototype, 'setCamera');
+  const deleteCamera = t.mock.method(TilesRenderer.prototype, 'deleteCamera');
+  const setResolution = t.mock.method(TilesRenderer.prototype, 'setResolution');
+  const context = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  Object.defineProperty(globalThis, 'document', {
+    value: { createElement: () => ({ getContext: () => context }) },
+    configurable: true,
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const mainCamera = new THREE.PerspectiveCamera();
+  const city = new City(mainCamera, createUniforms(), true);
+  city.setAspect(mainCamera);
+  const tilesets = new Set(setCamera.mock.calls.map(({ this: tiles }) => tiles as TilesRenderer));
+  assert.ok(tilesets.size > 0);
+
+  const firstPreview = new THREE.PerspectiveCamera();
+  const initialAdds = setCamera.mock.callCount();
+  city.update(firstPreview);
+  assert.equal(setCamera.mock.callCount(), initialAdds + tilesets.size);
+  assert.ok([...tilesets].every((tiles) => tiles.cameras.includes(firstPreview)));
+  assert.equal(
+    setResolution.mock.calls.filter(({ arguments: [camera] }) => camera === firstPreview).length,
+    tilesets.size,
+  );
+  city.update(firstPreview);
+  assert.equal(setCamera.mock.callCount(), initialAdds + tilesets.size);
+
+  mainCamera.aspect = 0.5;
+  firstPreview.aspect = 0.5;
+  city.setAspect(mainCamera);
+  assert.ok(
+    setResolution.mock.calls.some(({ arguments: args }) => {
+      const [camera, width, height] = args as unknown as [THREE.Camera, number, number];
+      return camera === firstPreview && width === 450 && height === 900;
+    }),
+  );
+
+  const secondPreview = new THREE.PerspectiveCamera();
+  city.update(secondPreview);
+  assert.ok([...tilesets].every((tiles) => !tiles.cameras.includes(firstPreview)));
+  assert.ok([...tilesets].every((tiles) => tiles.cameras.includes(secondPreview)));
+  assert.equal(deleteCamera.mock.callCount(), tilesets.size);
+
+  city.update(null);
+  assert.ok([...tilesets].every((tiles) => !tiles.cameras.includes(secondPreview)));
+  const finalRemoveCount = deleteCamera.mock.callCount();
+  city.update(null);
+  assert.equal(deleteCamera.mock.callCount(), finalRemoveCount);
+});
+
+test('night preview throttles stable traversal and wakes for motion, resize, and tile events', (t) => {
+  const updates = new Map<TilesRenderer, number>();
+  t.mock.method(TilesRenderer.prototype, 'update', function (this: TilesRenderer) {
+    updates.set(this, (updates.get(this) ?? 0) + 1);
+  });
+  const setCamera = t.mock.method(TilesRenderer.prototype, 'setCamera');
+  const context = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  Object.defineProperty(globalThis, 'document', {
+    value: { createElement: () => ({ getContext: () => context }) },
+    configurable: true,
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const uniforms = createUniforms();
+  uniforms.uLights.value = 1;
+  uniforms.uNightSky.value = 1;
+  uniforms.uDaylight.value = 0;
+  const camera = new THREE.PerspectiveCamera();
+  const city = new City(camera, uniforms, true);
+  const tilesets = [
+    ...new Set(setCamera.mock.calls.map(({ this: tiles }) => tiles as TilesRenderer)),
+  ];
+  for (const tiles of tilesets) updates.set(tiles, 0);
+  const groupCount = (group: number) =>
+    tilesets
+      .filter((_, index) => index % 3 === group)
+      .reduce((sum, tiles) => sum + (updates.get(tiles) ?? 0), 0);
+
+  const preview = new THREE.PerspectiveCamera();
+  camera.updateMatrixWorld();
+  preview.updateMatrixWorld();
+  for (let i = 0; i < 3; i++) {
+    city.update(preview);
+    uniforms.uTime.value += 1 / 60;
+  }
+  const initial = [0, 1, 2].map(groupCount);
+  for (let i = 0; i < 3; i++) {
+    city.update(preview);
+    uniforms.uTime.value += 1 / 60;
+  }
+  assert.deepEqual([0, 1, 2].map(groupCount), initial, 'stable groups wait for movement or 100 ms');
+
+  for (let i = 0; i < 6; i++) {
+    city.update(preview);
+    uniforms.uTime.value += 1 / 60;
+  }
+  assert.ok([0, 1, 2].every((group) => groupCount(group) > initial[group]));
+
+  const beforeMove = groupCount(0);
+  camera.position.x += 7;
+  camera.updateMatrixWorld();
+  city.update(preview);
+  assert.ok(groupCount(0) > beforeMove, 'camera movement wakes its current group');
+  uniforms.uTime.value += 1 / 60;
+
+  const beforePan = groupCount(1);
+  preview.rotation.y += THREE.MathUtils.degToRad(0.5);
+  preview.updateMatrixWorld();
+  city.update(preview);
+  assert.ok(groupCount(1) > beforePan, 'preview turns wake its current group');
+  uniforms.uTime.value += 1 / 60;
+
+  const beforeLoader = groupCount(2);
+  const loaderGroup = tilesets.findIndex((_, index) => index % 3 === 2);
+  tilesets[loaderGroup].dispatchEvent({ type: 'needs-update' });
+  city.update(preview);
+  assert.ok(groupCount(2) > beforeLoader, 'tile events wake a skipped group');
+  uniforms.uTime.value += 1 / 60;
+
+  const beforeResize = [0, 1, 2].map(groupCount);
+  camera.aspect = preview.aspect = 1.5;
+  city.setAspect(camera);
+  for (let i = 0; i < 3; i++) {
+    city.update(preview);
+    uniforms.uTime.value += 1 / 60;
+  }
+  assert.ok([0, 1, 2].every((group) => groupCount(group) > beforeResize[group]));
+
+  const beforePause = groupCount(0);
+  city.update(null);
+  assert.ok(groupCount(0) > beforePause, 'pause removes the preview and restores full cadence');
+
+  uniforms.uLights.value = 0;
+  uniforms.uNightSky.value = 0;
+  uniforms.uDaylight.value = 1;
+  const beforeDay = groupCount(1);
+  city.update(preview);
+  assert.ok(groupCount(1) > beforeDay, 'daylight keeps the existing full cadence');
+});
+
+test('stable night loader events update one tileset and preserve full-visit timing', (t) => {
+  const updates = new Map<TilesRenderer, number>();
+  let reenter: TilesRenderer | undefined;
+  t.mock.method(TilesRenderer.prototype, 'update', function (this: TilesRenderer) {
+    updates.set(this, (updates.get(this) ?? 0) + 1);
+    if (this === reenter) {
+      reenter = undefined;
+      this.dispatchEvent({ type: 'needs-update' });
+    }
+  });
+  const setCamera = t.mock.method(TilesRenderer.prototype, 'setCamera');
+  const context = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  Object.defineProperty(globalThis, 'document', {
+    value: { createElement: () => ({ getContext: () => context }) },
+    configurable: true,
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, 'document'));
+
+  const uniforms = createUniforms();
+  uniforms.uLights.value = 1;
+  uniforms.uNightSky.value = 1;
+  const camera = new THREE.PerspectiveCamera();
+  const city = new City(camera, uniforms, true);
+  const tilesets = [
+    ...new Set(setCamera.mock.calls.map(({ this: tiles }) => tiles as TilesRenderer)),
+  ];
+  for (const tiles of tilesets) updates.set(tiles, 0);
+  const preview = new THREE.PerspectiveCamera();
+  camera.updateMatrixWorld();
+  preview.updateMatrixWorld();
+  const step = () => {
+    city.update(preview);
+    uniforms.uTime.value += 0.01;
+  };
+
+  // Establish a recent full selection for every group, then confirm one quiet round.
+  for (let i = 0; i < 6; i++) step();
+  const target = tilesets.find((_, index) => index % 3 === 1);
+  assert.ok(target);
+  const peers = tilesets.filter(
+    (_, index) => index % 3 === 1 && index !== tilesets.indexOf(target),
+  );
+  const targetBefore = updates.get(target) ?? 0;
+  const peersBefore = peers.map((tiles) => updates.get(tiles) ?? 0);
+
+  reenter = target;
+  target.dispatchEvent({ type: 'needs-update' });
+  step(); // group 0
+  step(); // group 1 refreshes the target, whose synchronous event requeues it
+  assert.equal((updates.get(target) ?? 0) - targetBefore, 1);
+  assert.deepEqual(
+    peers.map((tiles) => updates.get(tiles) ?? 0),
+    peersBefore,
+  );
+
+  step(); // group 2
+  step(); // group 0
+  step(); // group 1 consumes the reentrant event on this target alone
+  assert.equal((updates.get(target) ?? 0) - targetBefore, 2);
+  assert.deepEqual(
+    peers.map((tiles) => updates.get(tiles) ?? 0),
+    peersBefore,
+  );
+
+  step(); // group 2
+  step(); // group 0
+  step(); // group 1's original full-visit deadline has expired
+  assert.equal((updates.get(target) ?? 0) - targetBefore, 3);
+  assert.deepEqual(
+    peers.map((tiles, index) => (updates.get(tiles) ?? 0) - peersBefore[index]),
+    peers.map(() => 1),
+    "loader-only visits do not postpone the group's full traversal",
+  );
+});
+
+test('mesh bounds follow shared building heights and retain bridge elevations', (t) => {
+  const sources: TilesRenderer[] = [];
+  t.mock.method(TilesRenderer.prototype, 'update', function (this: TilesRenderer) {
+    sources.push(this);
+  });
+  const context = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  Object.defineProperty(globalThis, 'document', {
+    value: { createElement: () => ({ getContext: () => context }) },
+    configurable: true,
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  new City(new THREE.PerspectiveCamera(), createUniforms(), false);
+
+  function load(source: TilesRenderer) {
+    const scene = new THREE.Group();
+    // Cancel the tileset's ECEF transform so the fixture uses local metres.
+    source.group.matrix.clone().invert().decompose(scene.position, scene.quaternion, scene.scale);
+    Object.assign(scene, {
+      batchTable: { count: 1, getData: (key: string) => (key === 'gml_id' ? ['shared'] : null) },
+    });
+    const meshes = [100, 130].map((y) => {
+      const geometry = new THREE.BoxGeometry(10, 10, 10);
+      geometry.setAttribute(
+        '_batchid',
+        new THREE.Uint16BufferAttribute(geometry.attributes.position.count, 1),
+      );
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+      mesh.position.set(20, y, -30);
+      scene.add(mesh);
+      return mesh;
+    });
+    source.dispatchEvent({
+      type: 'load-model',
+      scene,
+      tile: { engineData: {} } as unknown as Tile,
+      url: 'local',
+    });
+    return meshes;
+  }
+  function view(x: number, y: number) {
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 60);
+    camera.position.set(x, y, 0);
+    camera.updateMatrixWorld();
+    return new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+  }
+  for (const mesh of load(sources[0])) {
+    const info = mesh.geometry.getAttribute('aInfo');
+    assert.equal(info.getX(0), 95);
+    assert.equal(info.getY(0), 40);
+    assert.ok(mesh.intersectsFrustum(view(20, 0)));
+    assert.ok(mesh.intersectsFrustum(view(20, 40)));
+    assert.ok(!mesh.intersectsFrustum(view(20, 100)));
+    assert.ok(!mesh.intersectsFrustum(view(30, 20)));
+  }
+  const [lower, upper] = load(sources[sources.length - 1]);
+  assert.ok(lower.intersectsFrustum(view(20, 100)));
+  assert.ok(upper.intersectsFrustum(view(20, 130)));
+  assert.ok(!upper.intersectsFrustum(view(20, 100)));
+  assert.ok(!lower.intersectsFrustum(view(20, 0)));
 });

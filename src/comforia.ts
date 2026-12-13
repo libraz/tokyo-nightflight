@@ -94,35 +94,49 @@ export function buildComforiaDetails(): THREE.BufferGeometry {
     }
   }
 
-  // The two outward-leaning walls share a miter at the northwest corner.
-  // The circular skylight in the pool photos locates this wing on the roof.
-  const corner = [-3976.4, -2691.4];
+  // The two outward-leaning walls share a miter at the southwest corner.
+  const corner = FOOTPRINT[3];
   const glassDay: Color = [0.095, 0.21, 0.32];
   const frame: Color = [0.025, 0.042, 0.064];
   const frameNight: Color = [0.004, 0.022, 0.046];
+  // Indirect pool light spreads across the lower panes and fades towards the soffit.
   const bands: [number, Color][] = [
-    [104.3, [0.009, 0.072, 0.19]],
-    [105.45, [0.016, 0.32, 0.76]],
-    [105.75, [0.048, 0.49, 0.95]],
-    [107.2, [0.012, 0.21, 0.53]],
-    [111.5, [0.008, 0.075, 0.26]],
-    [113.3, [0.025, 0.17, 0.43]],
+    [104.3, [0.016, 0.057, 0.115]],
+    [105.8, [0.027, 0.096, 0.19]],
+    [107.4, [0.035, 0.122, 0.24]],
+    [109.0, [0.031, 0.108, 0.22]],
+    [111.5, [0.018, 0.064, 0.145]],
+    [113.3, [0.012, 0.042, 0.09]],
   ];
   const base = 104.3;
   const top = 113.3;
   const flare = 1.85;
-  // Offsets are in horizontal metres. The common corner moves along the
-  // bisector, scaled to give both panels the same perpendicular displacement.
-  for (const [ex, ez, nx, nz, bays] of [
-    [-3983.34, -2666.88, -0.962, -0.273, 12],
-    [-3962.7, -2692.9, -0.109, -0.994, 7],
-  ]) {
+  const walls = [
+    { end: FOOTPRINT[1], edgeStart: FOOTPRINT[1], edgeEnd: corner, bays: 12 },
+    { end: FOOTPRINT[4], edgeStart: corner, edgeEnd: FOOTPRINT[4], bays: 7 },
+  ].map(({ end, edgeStart, edgeEnd, bays }) => {
+    const dx = edgeEnd[0] - edgeStart[0];
+    const dz = edgeEnd[1] - edgeStart[1];
+    const length = Math.hypot(dx, dz);
+    return { end, nx: -dz / length, nz: dx / length, bays };
+  });
+  // Offsets are in horizontal metres. The shared corner moves along the miter
+  // so both wall faces receive the same perpendicular displacement.
+  const [firstWall, secondWall] = walls;
+  const normalDot = firstWall.nx * secondWall.nx + firstWall.nz * secondWall.nz;
+  const miterScale = 1 / (1 + normalDot);
+  const miter = [
+    (firstWall.nx + secondWall.nx) * miterScale,
+    (firstWall.nz + secondWall.nz) * miterScale,
+  ];
+  for (const { end, nx, nz, bays } of walls) {
+    const [ex, ez] = end;
     const point = (t: number, y: number, extra = 0): Point => {
       const out = 0.12 + (flare * (y - base)) / (top - base) + extra;
       return [
-        THREE.MathUtils.lerp(corner[0] - 0.775 * out, ex + nx * out, t),
+        THREE.MathUtils.lerp(corner[0] + miter[0] * out, ex + nx * out, t),
         y,
-        THREE.MathUtils.lerp(corner[1] - 0.921 * out, ez + nz * out, t),
+        THREE.MathUtils.lerp(corner[1] + miter[1] * out, ez + nz * out, t),
       ];
     };
     const strip = (a: number, b: number, y0: number, y1: number, extra: number) =>
@@ -140,7 +154,7 @@ export function buildComforiaDetails(): THREE.BufferGeometry {
         mesh.quad(
           strip((i + 0.43) / bays, (i + 0.57) / bays, 112.92, 113.03, 0.06),
           DAY_EDGE,
-          [0.85, 0.58, 0.27],
+          [0.22, 0.16, 0.095],
         );
     }
     for (const y of [105.9, 110.9]) mesh.quad(strip(0, 1, y, y + 0.11, 0.05), frame, frameNight);
@@ -153,7 +167,7 @@ export function buildComforiaDetails(): THREE.BufferGeometry {
       DAY_EDGE,
       NIGHT_EDGE,
     );
-    mesh.quad(strip(0, 1, top - 0.18, top, 0.85), DAY_EDGE, [0.12, 0.35, 0.73]);
+    mesh.quad(strip(0, 1, top - 0.18, top, 0.85), DAY_EDGE, [0.024, 0.052, 0.085]);
     mesh.quad(
       [
         point(0, top - 0.18),
@@ -197,7 +211,7 @@ export function buildComforiaDetails(): THREE.BufferGeometry {
       ringY,
       centerZ + Math.sin(b) * outerRadius,
     ];
-    mesh.quad([p, q, r, s], [0.45, 0.5, 0.53], [0.025, 0.13, 0.31]);
+    mesh.quad([p, q, r, s], [0.45, 0.5, 0.53], NIGHT_EDGE);
   }
 
   return mesh.build();

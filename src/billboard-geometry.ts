@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { neonSites } from './neon-sites.ts';
+import { PACHINKO_HOST_ID } from './pachinko.ts';
+import { QFRONT_GML_ID, QFRONT_PATH } from './qfront.ts';
+import { EKIMAE_ID, EKIMAE_PATH, MAGNET_ID, MAGNET_PATH } from './shibuya-fronts.ts';
+import { CROSS_ID, CROSS_PATH, YUNIKA_ID, YUNIKA_PATH } from './shinjuku-fronts.ts';
+import { UDX_ID, UDX_PATH, UDX_SCREEN } from './udx.ts';
 
 interface Panel {
   bottom: number;
@@ -22,12 +27,31 @@ interface Site {
 // https://www.tokyu-agc.co.jp/assets/img/page/news/2018/release20181220.pdf#page=3
 const sites: Site[] = [
   {
-    // 渋谷駅前ビジョン, 道玄坂2-3-1
-    building: 'bldg_6abf2261-478c-437a-93f4-8ba23d7b1cad',
-    path: [
-      [-4708.36, 1440.13],
-      [-4703.68, 1416.62],
+    // UDX Vision faces the Akihabara station deck. A negative banner selects
+    // the main video with daytime emission, leaving other sites night-only.
+    building: UDX_ID,
+    path: UDX_PATH,
+    panels: [
+      { width: UDX_SCREEN.width, height: UDX_SCREEN.height, bottom: UDX_SCREEN.bottom, banner: -1 },
     ],
+    count: 1,
+    seed: 0.17,
+  },
+  // The west wall above the corner hall carries a separate illuminated sign.
+  {
+    building: PACHINKO_HOST_ID,
+    path: [
+      [-4640.46, -2464.88],
+      [-4647.11, -2443.14],
+    ],
+    panels: [{ bottom: 17.4, width: 19.8, height: 9.9, banner: 4 }],
+    count: 1,
+    seed: 0.83,
+  },
+  {
+    // 渋谷駅前ビジョン, 道玄坂2-3-1
+    building: EKIMAE_ID,
+    path: EKIMAE_PATH,
     // The operator specifies a 12.144 m main screen above a 4.176 m banner.
     panels: [
       { bottom: 37.076, width: 21.6, height: 12.144, banner: 0 },
@@ -39,11 +63,8 @@ const sites: Site[] = [
   {
     // Q's EYE main panel, QFRONT
     // https://www.yunika.co.jp/yunikavision/visionnetwork/QSEYETujou.pdf
-    building: 'bldg_5f7ff4f3-a620-4fd0-a380-3ec46435cd27',
-    path: [
-      [-4678.94, 1357.7],
-      [-4662.02, 1355.68],
-    ],
+    building: QFRONT_GML_ID,
+    path: QFRONT_PATH,
     panels: [
       { bottom: 19, width: 12.96, height: 7.29, banner: 0 },
       { bottom: 26.29, width: 12.96, height: 5, banner: 3 },
@@ -57,26 +78,16 @@ const sites: Site[] = [
   {
     // 109フォーラムビジョン, MAGNET by SHIBUYA109
     // https://shibuya109square.com/service/109フォーラムビジョン/
-    building: 'bldg_d47d8aa9-e4f5-4599-9d9a-bc129a12d6a8',
-    path: [
-      [-4629.75, 1374.71],
-      [-4614.09, 1376.15],
-    ],
+    building: MAGNET_ID,
+    path: MAGNET_PATH,
     panels: [{ bottom: 19, width: 8.64, height: 4.8, banner: 0 }],
     count: 1,
     seed: 0.61,
   },
   {
     // クロス新宿ビジョン, east exit corner. https://shinjuku.xspace.tokyo/
-    building: 'bldg_d845c538-894a-406d-a278-827c29f044b2',
-    path: [
-      [-4636.96, -2288.25],
-      [-4635.6, -2288.03],
-      [-4634.97, -2288.1],
-      [-4633.6, -2288.66],
-      [-4633.24, -2289.03],
-      [-4626.7, -2304.17],
-    ],
+    building: CROSS_ID,
+    path: CROSS_PATH,
     panels: [{ bottom: 13.65, width: 18.96, height: 8.16, banner: 0 }],
     count: 1,
     seed: 0.78,
@@ -84,24 +95,8 @@ const sites: Site[] = [
   {
     // ユニカビジョン, curved frontage facing Seibu Shinjuku.
     // https://www.yunika.co.jp/yunikavision/visionnetwork/Yunikavision.pdf
-    building: 'bldg_0ec83f8f-1b0b-45c2-82c9-f56cc5cbb396',
-    path: [
-      [-4640.04, -2386.2],
-      [-4642.16, -2386],
-      [-4645.2, -2385.34],
-      [-4648.02, -2384.42],
-      [-4650.56, -2383.05],
-      [-4652.7, -2381.71],
-      [-4656.15, -2378.71],
-      [-4657.69, -2376.91],
-      [-4659.36, -2374.68],
-      [-4660.59, -2372.5],
-      [-4661.47, -2370.34],
-      [-4662.16, -2367.8],
-      [-4662.65, -2365.18],
-      [-4662.87, -2362],
-      [-4662.64, -2359.31],
-    ],
+    building: YUNIKA_ID,
+    path: YUNIKA_PATH,
     panels: [{ bottom: 21, width: 13.12, height: 7.36, banner: 0 }],
     count: 3,
     seed: 0.42,

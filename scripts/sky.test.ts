@@ -16,7 +16,11 @@ import { createUniforms } from '../src/environment.ts';
 import { Sky } from '../src/sky.ts';
 
 function setup() {
-  const sky = new Sky(createUniforms());
+  const uniforms = createUniforms();
+  uniforms.uNightSky.value = 0;
+  uniforms.uLights.value = 0;
+  uniforms.uDaylight.value = 1;
+  const sky = new Sky(uniforms);
   const camera = new PerspectiveCamera(55, 16 / 9, 5, 90000);
   const columns = new Set<number>();
   let refreshed = false;
@@ -45,11 +49,12 @@ function setup() {
     render() {},
   } as unknown as WebGLRenderer;
 
-  function update(yaw: number, pitch = -0.3, roll = 0.1) {
+  function update(yaw: number, pitch = -0.3, roll = 0.1, time?: number, force = false) {
     camera.rotation.set(pitch, yaw, roll, 'YXZ');
     camera.updateMatrixWorld();
+    if (time !== undefined) uniforms.uTime.value = time;
     refreshed = false;
-    sky.update(renderer, false, camera);
+    sky.update(renderer, force, camera);
     return refreshed ? columns.size : 0;
   }
 
@@ -74,6 +79,7 @@ function setup() {
     checkCoverage,
     camera,
     canvas,
+    uniforms,
     width: () => width,
     rows: () => rows,
     height: () => height,
@@ -213,6 +219,46 @@ test('cloud coverage wraps at the panorama seam and refreshes on a fast turn', (
   checkCoverage();
   assert.ok(update(-yaw) > 0); // Scheduled frame 3 still runs.
   assert.equal(update(-yaw), 0);
+});
+
+test('stable night panorama bakes follow elapsed time with a four-frame minimum', () => {
+  const { update, uniforms } = setup();
+  uniforms.uNightSky.value = 1;
+  uniforms.uLights.value = 1;
+  uniforms.uDaylight.value = 0;
+
+  assert.ok(update(0, -0.3, 0.1, 0) > 0, 'entering full night refreshes immediately');
+  for (let frame = 1; frame < 9; frame++) {
+    assert.equal(update(0, -0.3, 0.1, frame / 60), 0);
+  }
+  assert.ok(update(0, -0.3, 0.1, 0.15) > 0, 'night bake is due at 0.15 seconds');
+
+  // At 10 fps, wait at least the old four frames even though 0.15 seconds elapsed.
+  assert.equal(update(0, -0.3, 0.1, 0.25), 0);
+  assert.equal(update(0, -0.3, 0.1, 0.35), 0);
+  assert.equal(update(0, -0.3, 0.1, 0.45), 0);
+  assert.ok(update(0, -0.3, 0.1, 0.55) > 0);
+
+  // Leaving full night is also immediate, then the ordinary frame cadence resumes.
+  uniforms.uNightSky.value = 0.8;
+  assert.ok(update(0, -0.3, 0.1, 0.56) > 0);
+  assert.ok(update(0, -0.3, 0.1, 0.57) > 0, 'the regular frame schedule still runs');
+  assert.equal(update(0, -0.3, 0.1, 0.58), 0);
+  assert.equal(update(0, -0.3, 0.1, 0.59), 0);
+  assert.equal(update(0, -0.3, 0.1, 0.6), 0);
+  assert.ok(update(0, -0.3, 0.1, 0.61) > 0);
+});
+
+test('night turns and forced refreshes bypass the cloud timer', () => {
+  const { update, uniforms, checkCoverage } = setup();
+  uniforms.uNightSky.value = 1;
+  uniforms.uLights.value = 1;
+  uniforms.uDaylight.value = 0;
+  assert.ok(update(0) > 0);
+  assert.equal(update(0.01), 0);
+  assert.ok(update(Math.PI) > 0);
+  checkCoverage();
+  assert.ok(update(Math.PI, -0.3, 0.1, 0.01, true) > 0);
 });
 
 test('an off-axis projection switches to full coverage between scheduled frames', () => {

@@ -53,15 +53,9 @@ export interface Post {
   setSize(width: number, height: number, pixelRatio: number): void;
 }
 
-export function createPost(
-  renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
-  camera: THREE.Camera,
-): Post {
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+/** Warm-up and visible passes share the same HDR, stencil and MSAA configuration. */
+export function createSceneTarget(width: number, height: number): THREE.WebGLRenderTarget {
+  return new THREE.WebGLRenderTarget(width, height, {
     type: THREE.HalfFloatType,
     samples: 4,
     stencilBuffer: true,
@@ -72,6 +66,17 @@ export function createPost(
     resolveDepthBuffer: false,
     storeMultisampledDepthBuffer: false,
   });
+}
+
+export function createPost(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+): Post {
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const target = createSceneTarget(size.x, size.y);
   // Use Three's bloom kernels and mip weights, but stop before the additive
   // draw back into the multisampled scene. Grade the sum in linear HDR instead.
   const bloomPass = new UnrealBloomPass(size.clone(), 0.5, 0.55, 0.8);
@@ -154,8 +159,10 @@ export function createPost(
       }
     },
     setSize(width, height, pixelRatio) {
-      const w = width * pixelRatio;
-      const h = height * pixelRatio;
+      // Match WebGLRenderer.setDrawingBufferSize so fractional scale changes
+      // that land on the same pixels do not reallocate the HDR target.
+      const w = Math.floor(width * pixelRatio);
+      const h = Math.floor(height * pixelRatio);
       if (size.x === w && size.y === h) return;
       size.set(w, h);
       target.setSize(w, h);

@@ -66,6 +66,12 @@ test('tiles without the host building have no screens', () => {
   assert.equal(buildBillboardGeometry(new Map([['mesh:1:2', {}]])), null);
 });
 
+test('Akihabara UDX has one daylight screen at the operator’s published size', () => {
+  const panels = extractPanels('bldg_49919967-a7c6-4212-9306-46e29c130c25');
+  assert.equal(panels.length, 1);
+  assertPanel(panels[0], { banner: -1, width: 11.9, height: 6.91, bottom: 11.8 });
+});
+
 test('Shibuya Station Front Vision has a main panel above its lower banner', () => {
   const panels = extractPanels('bldg_6abf2261-478c-437a-93f4-8ba23d7b1cad');
   assert.equal(panels.length, 2);
@@ -149,4 +155,15 @@ test('projecting signs have opposite winding and readable type on both faces', (
     i += 6;
   }
   assert.ok(pairs > 0);
+});
+
+test('the Kabukicho hall has a single west-facing illuminated marquee above the canopy', () => {
+  const id = 'bldg_942623fd-645b-43ae-9cb3-965976afc822';
+  const panels = extractPanels(id);
+  assert.equal(panels.length, 1);
+  assertPanel(panels[0], { banner: 4, width: 19.8, bottom: 17.4, height: 9.9 });
+  const board = buildBillboardGeometry(new Map([[`gml:${id}`, {}]]));
+  assert.ok(board);
+  board.computeVertexNormals();
+  assert.ok(board.attributes.normal.getX(0) < -0.95);
 });

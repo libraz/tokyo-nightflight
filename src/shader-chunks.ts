@@ -69,11 +69,15 @@ uniform float uLights;
 vec3 skyGradient(vec3 dir) {
   vec3 d = normalize(dir);
   float e = clamp(d.y, 0.0, 1.0);
-  float toward = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(uSunDir.xz));
-  vec3 horizon = mix(uSkyHorizon, mix(uSkyLow, uSkyHorizon, toward * toward), uHorizonFocus);
+  vec3 horizon = uSkyHorizon;
+  if (uHorizonFocus > 0.0) {
+    float toward = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(uSunDir.xz));
+    horizon = mix(horizon, mix(uSkyLow, horizon, toward * toward), uHorizonFocus);
+  }
   vec3 c = mix(horizon, uSkyLow, smoothstep(0.0, 0.07, e));
   c = mix(c, uSkyMid, smoothstep(0.04, 0.26, e));
   c = mix(c, uSkyZenith, smoothstep(0.18, 0.85, e));
+  if (all(equal(uSunGlow, vec3(0.0)))) return c;
   float s = max(dot(d, uSunDir), 0.0);
   return c + uSunGlow * (0.30 * pow(s, 5.0) + 0.55 * pow(s, 40.0));
 }
@@ -92,6 +96,10 @@ float lightFog(float dist) {
   return exp(-x * x);
 }
 vec3 hazeColor(vec3 worldPos) {
+  // At night the entire lower hemisphere shares the same horizon colour.
+  if (worldPos.y <= cameraPosition.y && uHorizonFocus == 0.0 && all(equal(uSunGlow, vec3(0.0)))) {
+    return uSkyHorizon;
+  }
   vec3 dir = normalize(worldPos - cameraPosition);
   return skyGradient(vec3(dir.x, max(dir.y, 0.0) * 0.5, dir.z));
 }
@@ -135,13 +143,9 @@ uniform vec4 uDetailBounds;
 // the broad expanse of Tokyo Bay between the two distant shores (metres).
 vec3 outskirtLamps(vec2 p) {
   if (uLights <= 0.0) return vec3(0.0);
-  // At grazing angles a pixel covers a long, narrow patch. World X/Z
-  // bounds would turn that patch into a broad smear when looking diagonally.
-  vec2 radial = normalize(p - cameraPosition.xz + 1e-5);
-  mat2 axes = mat2(vec2(-radial.y, radial.x), radial);
-  vec2 dx = dFdx(p) * axes;
-  vec2 dy = dFdy(p) * axes;
-  vec2 footprint = sqrt(dx * dx + dy * dy);
+  // Derivatives must be evaluated before the per-fragment coverage branch.
+  vec2 dpdx = dFdx(p);
+  vec2 dpdy = dFdy(p);
   vec2 inside = smoothstep(uDetailBounds.xy - 850.0, uDetailBounds.xy + 850.0, p)
     * (1.0 - smoothstep(uDetailBounds.zw - 850.0, uDetailBounds.zw + 850.0, p));
   float bay = smoothstep(4700.0, 9500.0, p.y) * smoothstep(-3200.0, 500.0, p.x + 0.22 * (p.y - 10000.0))
@@ -151,24 +155,35 @@ vec3 outskirtLamps(vec2 p) {
   float urban = smoothstep(0.30, 0.62, fbm(p / 4200.0 + 13.0)) * (0.45 + 0.55 * fbm(p / 900.0));
   urban = 0.24 + 0.76 * urban;
   urban *= 1.0 - smoothstep(26000.0, 52000.0, length(p)) * 0.75;
+  // At grazing angles a pixel covers a long, narrow patch. World X/Z
+  // bounds would turn that patch into a broad smear when looking diagonally.
+  vec2 radial = normalize(p - cameraPosition.xz + 1e-5);
+  mat2 axes = mat2(vec2(-radial.y, radial.x), radial);
+  vec2 dx = dpdx * axes;
+  vec2 dy = dpdy * axes;
+  vec2 footprint = sqrt(dx * dx + dy * dy);
   float span = max(footprint.x, footprint.y);
   // Broad, rotated noise fields form neighborhoods instead of isolated lamps.
   // The stretched first field makes warm arterial chains through larger blocks.
   mat2 turn45 = mat2(0.819, 0.574, -0.574, 0.819);
   mat2 turn120 = mat2(0.454, -0.891, 0.891, 0.454);
   mat2 turn310 = mat2(-0.809, -0.588, 0.588, -0.809);
-  float arterialField = valueNoise(turn45 * (p / 45.0) * vec2(0.42, 1.28) + vec2(4.3, 17.1));
-  float blockField = valueNoise(turn120 * (p / 120.0) + vec2(23.7, 5.2));
-  float districtField = valueNoise(turn310 * (p / 310.0) + vec2(11.9, 31.4));
-  float arterial = smoothstep(0.47, 0.72, arterialField);
-  float blocks = smoothstep(0.39, 0.70, blockField);
-  float districts = smoothstep(0.36, 0.68, districtField);
-
-  // Replace detail with each field's expected coverage as a grazing pixel
-  // crosses its scale. The 310 m neighborhoods remain visible from far away.
-  arterial = mix(arterial, 0.30, smoothstep(24.0, 68.0, span));
-  blocks = mix(blocks, 0.39, smoothstep(70.0, 180.0, span));
-  districts = mix(districts, 0.44, smoothstep(180.0, 440.0, span));
+  // Once a field has faded to its mean, the noise no longer contributes.
+  float arterial = 0.30;
+  if (span < 68.0) {
+    float field = valueNoise(turn45 * (p / 45.0) * vec2(0.42, 1.28) + vec2(4.3, 17.1));
+    arterial = mix(smoothstep(0.47, 0.72, field), arterial, smoothstep(24.0, 68.0, span));
+  }
+  float blocks = 0.39;
+  if (span < 180.0) {
+    float field = valueNoise(turn120 * (p / 120.0) + vec2(23.7, 5.2));
+    blocks = mix(smoothstep(0.39, 0.70, field), blocks, smoothstep(70.0, 180.0, span));
+  }
+  float districts = 0.44;
+  if (span < 440.0) {
+    float field = valueNoise(turn310 * (p / 310.0) + vec2(11.9, 31.4));
+    districts = mix(smoothstep(0.36, 0.68, field), districts, smoothstep(180.0, 440.0, span));
+  }
 
   // Keep a dim floor beneath the separate point lights. At the horizon a
   // single pixel covers many blocks, so colour must converge with brightness.

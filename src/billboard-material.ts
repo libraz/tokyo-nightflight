@@ -612,7 +612,8 @@ void main() {
   float screenAspect = aspect * (1.0 - 2.0 * inset.x) / (1.0 - 2.0 * inset.y);
   vec3 bezelColor = vec3(0.0035, 0.006, 0.012);
   float fade = smoothstep(0.015, 0.25, uLights);
-  if (!glass && fade < 0.001) discard;
+  if (vBanner < -0.5) fade = mix(0.68, 1.0, fade);
+  if (glass ? uLights <= 0.0 : fade < 0.001) discard;
   vec3 color;
   if (glass) {
     color = glassInfill(vUv);

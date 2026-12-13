@@ -26,6 +26,8 @@ const BLOCK_RADIUS = 3;
 const LEAD = 0.3;
 const LEAD_DISTANCE = 40075017 * Math.cos((35.67 * Math.PI) / 180) * (2 * BLOCK_RADIUS + 1) * LEAD;
 const MAX_REQUESTS = 8;
+const MAX_SPECULATIVE_REQUESTS = 2;
+const MAX_SPECULATIVE_TILES = 28;
 const MAX_ANISOTROPY = 8;
 /** Four cells per axis follow the local projection and match the 4 × 4 coverage mask. */
 const SEGMENTS = 4;
@@ -63,6 +65,8 @@ void main() {
 }
 `;
 
+type Block = [zoom: number, x: number, y: number];
+
 interface Tile {
   zoom: number;
   x: number;
@@ -70,7 +74,8 @@ interface Tile {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null;
   coverageMask: number;
   texture: THREE.Texture | null;
-  requested: boolean;
+  request: 'new' | 'requested' | 'preview-failed';
+  current: boolean;
 }
 
 function tileLon(x: number, zoom: number): number {
@@ -104,14 +109,21 @@ export class Imagery {
   private readonly fullIndices: Uint16Array;
   private readonly corner = new THREE.Vector3();
   private readonly forward = new THREE.Vector3();
-  private readonly blocks: [number, number, number][] = Array.from(
-    { length: MAX_ZOOM - MIN_ZOOM + 1 },
-    (_, index) => [MIN_ZOOM + index, Number.NaN, Number.NaN],
-  );
+  private readonly blocks: Block[] = Array.from({ length: MAX_ZOOM - MIN_ZOOM + 1 }, (_, index) => [
+    MIN_ZOOM + index,
+    Number.NaN,
+    Number.NaN,
+  ]);
+  private readonly previewBlocks: Block[] = [
+    [MAX_ZOOM - 1, Number.NaN, Number.NaN],
+    [MAX_ZOOM, Number.NaN, Number.NaN],
+  ];
+  private previewEnabled = false;
   // One bit per tile in each row of a zoom block. Three zero bits on the
   // left let a four-wide neighbourhood straddle the edge without wrapping.
   private readonly loaded = this.blocks.map(() => new Uint16Array(2 * BLOCK_RADIUS + 1));
   private requests = 0;
+  private speculativeRequests = 0;
   private coverageDirty = true;
   private opaque = false;
   private frontToBack = false;
@@ -137,31 +149,27 @@ export class Imagery {
   }
 
   /** Keeps the tile blocks centred ahead of the camera while `active`. */
-  update(camera: THREE.PerspectiveCamera, active: boolean, wireframe = false): void {
+  update(
+    camera: THREE.PerspectiveCamera,
+    active: boolean,
+    wireframe = false,
+    preview: THREE.PerspectiveCamera | null = null,
+  ): void {
     this.group.visible = active;
-    if (!active) return;
-
-    camera.getWorldDirection(this.forward);
-    const planar = Math.hypot(this.forward.x, this.forward.z) || 1;
-    let centresChanged = false;
-    for (let i = 0; i < this.blocks.length; i++) {
-      const block = this.blocks[i];
-      const zoom = block[0];
-      const lead = LEAD_DISTANCE / 2 ** zoom;
-      const east = camera.position.x + (this.forward.x / planar) * lead;
-      const south = camera.position.z + (this.forward.z / planar) * lead;
-      const [lon, lat] = unprojectLonLat(east, -south);
-      const n = 2 ** zoom;
-      const latRad = (lat * Math.PI) / 180;
-      const cx = Math.floor(((lon + 180) / 360) * n);
-      const cy = Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n);
-      if (block[1] !== cx || block[2] !== cy) centresChanged = true;
-      block[1] = cx;
-      block[2] = cy;
+    if (!active) {
+      if (this.previewEnabled) {
+        this.previewEnabled = false;
+        this.retarget();
+      }
+      return;
     }
-    if (centresChanged) {
-      this.retarget(this.blocks);
-      this.coverageDirty = true;
+
+    const changed = this.moveBlocks(camera, this.blocks);
+    const previewChanged = preview && this.moveBlocks(preview, this.previewBlocks);
+    if (changed || previewChanged || this.previewEnabled !== Boolean(preview)) {
+      this.previewEnabled = Boolean(preview);
+      this.retarget();
+      if (changed) this.coverageDirty = true;
     }
     this.pump();
     // During a fade every layer contributes to the blended result.
@@ -255,66 +263,119 @@ export class Imagery {
     mesh.visible = count > 0;
   }
 
-  private retarget(blocks: [number, number, number][]): void {
+  private moveBlocks(camera: THREE.PerspectiveCamera, blocks: Block[]): boolean {
+    camera.getWorldDirection(this.forward);
+    const planar = Math.hypot(this.forward.x, this.forward.z) || 1;
+    let changed = false;
+    for (const block of blocks) {
+      const n = 2 ** block[0];
+      const lead = LEAD_DISTANCE / n;
+      const east = camera.position.x + (this.forward.x / planar) * lead;
+      const south = camera.position.z + (this.forward.z / planar) * lead;
+      const [lon, lat] = unprojectLonLat(east, -south);
+      const latRad = (lat * Math.PI) / 180;
+      const cx = Math.floor(((lon + 180) / 360) * n);
+      const cy = Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n);
+      if (block[1] !== cx || block[2] !== cy) changed = true;
+      block[1] = cx;
+      block[2] = cy;
+    }
+    return changed;
+  }
+
+  private retarget(): void {
     const wanted = new Set<string>();
     this.queue.length = 0;
-    // Coarse levels are queued first: they cover the most ground per request.
-    for (const [zoom, cx, cy] of blocks) {
+    const include = (key: string, zoom: number, x: number, y: number, current: boolean) => {
+      wanted.add(key);
+      let tile = this.tiles.get(key);
+      if (!tile) {
+        tile = {
+          zoom,
+          x,
+          y,
+          mesh: null,
+          coverageMask: 0,
+          texture: null,
+          request: 'new',
+          current,
+        };
+        this.tiles.set(key, tile);
+      }
+      tile.current = current;
+      if (tile.request === 'new' || (current && tile.request === 'preview-failed'))
+        this.queue.push(key);
+      // Only the live blocks may contribute meshes to the coverage masks.
+      if (!current) this.removeMesh(tile);
+      else if (tile.texture && !tile.mesh) this.show(tile, tile.texture);
+    };
+
+    // Coarse levels are queued first. Only the two finest levels look ahead.
+    const candidates: { key: string; zoom: number; x: number; y: number; distance: number }[] = [];
+    const blocks = this.previewEnabled ? this.blocks.concat(this.previewBlocks) : this.blocks;
+    for (const block of blocks) {
+      const [zoom, cx, cy] = block;
+      const current = !this.previewBlocks.includes(block);
       for (let dy = -BLOCK_RADIUS; dy <= BLOCK_RADIUS; dy++) {
         for (let dx = -BLOCK_RADIUS; dx <= BLOCK_RADIUS; dx++) {
           const x = cx + dx;
           const y = cy + dy;
           const key = `${zoom}/${x}/${y}`;
-          wanted.add(key);
-          let tile = this.tiles.get(key);
-          if (!tile) {
-            tile = {
-              zoom,
-              x,
-              y,
-              mesh: null,
-              coverageMask: 0,
-              texture: null,
-              requested: false,
-            };
-            this.tiles.set(key, tile);
-          }
-          if (!tile.requested) this.queue.push(key);
+          if (current) include(key, zoom, x, y, true);
+          else if (!wanted.has(key))
+            candidates.push({ key, zoom, x, y, distance: dx * dx + dy * dy });
         }
       }
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    for (const { key, zoom, x, y } of candidates.slice(0, MAX_SPECULATIVE_TILES)) {
+      include(key, zoom, x, y, false);
     }
     for (const [key, tile] of this.tiles) {
       if (wanted.has(key)) continue;
       this.tiles.delete(key);
-      this.release(tile);
+      this.removeMesh(tile);
+      tile.texture?.dispose();
     }
   }
 
   private pump(): void {
     while (this.requests < MAX_REQUESTS && this.queue.length > 0) {
-      const key = this.queue.shift() as string;
+      const key = this.queue[0];
       const tile = this.tiles.get(key);
-      if (!tile || tile.requested) continue;
-      tile.requested = true;
-      this.requests++;
-      this.loader.load(
-        `${TILE_ROOT}/${key}.jpg`,
-        (texture) => {
-          this.requests--;
-          // The block may have moved on while the image was in flight.
-          if (this.tiles.get(key) !== tile) {
-            texture.dispose();
-            return;
-          }
-          this.show(tile, texture);
-        },
-        undefined,
-        // No photograph at this zoom here; the coarser level underneath shows instead.
-        () => {
-          this.requests--;
-        },
-      );
+      // The queue is rebuilt on every block change, with all live tiles first.
+      if (tile && !tile.current && this.speculativeRequests >= MAX_SPECULATIVE_REQUESTS) break;
+      this.queue.shift();
+      if (tile) this.request(key, tile, !tile.current);
     }
+  }
+
+  private request(key: string, tile: Tile, speculative: boolean): void {
+    tile.request = 'requested';
+    this.requests++;
+    if (speculative) this.speculativeRequests++;
+    this.loader.load(
+      `${TILE_ROOT}/${key}.jpg`,
+      (texture) => {
+        this.requests--;
+        if (speculative) this.speculativeRequests--;
+        // The block may have moved on while the image was in flight.
+        if (this.tiles.get(key) !== tile) texture.dispose();
+        else if (tile.current) this.show(tile, texture);
+        else tile.texture = texture;
+      },
+      undefined,
+      // No photograph at this zoom here; the coarser level underneath shows instead.
+      () => {
+        this.requests--;
+        if (speculative) {
+          this.speculativeRequests--;
+          // A failed preview should still get its normal foreground attempt.
+          tile.request = 'preview-failed';
+          if (tile.current && this.tiles.get(key) === tile) this.queue.unshift(key);
+        }
+      },
+    );
   }
 
   private show(tile: Tile, texture: THREE.Texture): void {
@@ -371,12 +432,13 @@ export class Imagery {
     this.coverageDirty = true;
   }
 
-  private release(tile: Tile): void {
+  private removeMesh(tile: Tile): void {
     if (tile.mesh) {
       this.group.remove(tile.mesh);
       tile.mesh.geometry.dispose();
       tile.mesh.material.dispose();
+      tile.mesh = null;
+      tile.coverageMask = 0;
     }
-    tile.texture?.dispose();
   }
 }

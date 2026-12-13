@@ -19,6 +19,8 @@ const PANORAMA_WIDTH = 2048;
 const PANORAMA_HEIGHT = 640;
 /** Frames between panorama refreshes. */
 const BAKE_INTERVAL = 4;
+/** Stable night clouds drift slowly enough to reuse a bake for several frames. */
+const NIGHT_BAKE_SECONDS = 0.15;
 /** Extra columns on either side for camera motion between bakes. */
 const PANORAMA_GUARD = 32;
 /** Extra rows around the highest visible sky pixel. */
@@ -164,10 +166,12 @@ void main() {
       vec3 p = dir * 210.0;
       vec3 cell = floor(p);
       float r = hash21(cell.xy + cell.z * 17.13);
-      float starShape = 1.0 - smoothstep(0.0, 0.3, length(fract(p) - 0.5));
-      float twinkle = 0.75 + 0.25 * sin(uTime * (1.0 + r * 30.0) + r * 100.0);
-      vec3 starTint = mix(vec3(1.0, 0.86, 0.72), vec3(0.75, 0.85, 1.0), hash11(r * 917.0));
-      stars = starTint * step(0.9972, r) * starShape * twinkle * 0.42 * smoothstep(0.10, 0.55, h);
+      if (r >= 0.9972) {
+        float starShape = 1.0 - smoothstep(0.0, 0.3, length(fract(p) - 0.5));
+        float twinkle = 0.75 + 0.25 * sin(uTime * (1.0 + r * 30.0) + r * 100.0);
+        vec3 starTint = mix(vec3(1.0, 0.86, 0.72), vec3(0.75, 0.85, 1.0), hash11(r * 917.0));
+        stars = starTint * starShape * twinkle * 0.42 * smoothstep(0.10, 0.55, h);
+      }
     }
 
     // Moon: maria, limb darkening, and the warm cast of a low moon seen through haze.
@@ -201,6 +205,7 @@ void main() {
 
 export class Sky {
   readonly dome: THREE.Mesh;
+  private readonly uniforms: SharedUniforms;
   private ground: THREE.Mesh | null = null;
   private groundInradius = 0;
   private readonly panorama: THREE.WebGLRenderTarget;
@@ -219,6 +224,9 @@ export class Sky {
   private readonly useCloudWarp = { value: false };
   private warpCanvas: HTMLCanvasElement | null = null;
   private frame = 0;
+  private lastBakeFrame = Number.NaN;
+  private lastBakeTime = Number.NaN;
+  private wasFullNight = false;
   private bakedCentre = 0;
   private bakedHalfWidth = 0;
   private bakedHeight = 0;
@@ -226,11 +234,14 @@ export class Sky {
   private readonly handleContextRestored = (): void => {
     this.warpCanvas = null;
     this.frame = 0;
+    this.lastBakeFrame = Number.NaN;
+    this.lastBakeTime = Number.NaN;
     this.bakedHalfWidth = 0;
     this.bakedHeight = 0;
   };
 
   constructor(uniforms: SharedUniforms) {
+    this.uniforms = uniforms;
     this.panorama = new THREE.WebGLRenderTarget(PANORAMA_WIDTH, PANORAMA_HEIGHT, {
       type: THREE.HalfFloatType,
       depthBuffer: false,
@@ -292,6 +303,8 @@ export class Sky {
       let canUseGround = false;
       if (
         ground?.visible &&
+        // The wireframe view draws meshes as line segments for a frame.
+        ground.isMesh &&
         !Array.isArray(ground.material) &&
         ground.material.visible &&
         ground.material.colorWrite &&
@@ -350,8 +363,17 @@ export class Sky {
   update(renderer: THREE.WebGLRenderer, force = false, camera?: THREE.PerspectiveCamera): void {
     if (force) this.frame = 0;
     const frame = this.frame++;
-    // Keep the regular bake cadence, with extra updates when a turn exposes new sky.
-    const scheduled = frame === 0 || frame % BAKE_INTERVAL === BAKE_INTERVAL - 1;
+    const time = this.uniforms.uTime.value;
+    const fullNight = this.uniforms.uNightSky.value === 1;
+    const transitioned = fullNight !== this.wasFullNight;
+    this.wasFullNight = fullNight;
+    const scheduled =
+      frame === 0 ||
+      transitioned ||
+      (fullNight
+        ? frame - this.lastBakeFrame >= BAKE_INTERVAL &&
+          time - this.lastBakeTime >= NIGHT_BAKE_SECONDS
+        : frame % BAKE_INTERVAL === BAKE_INTERVAL - 1);
     let centre = 0;
     let halfWidth = PANORAMA_WIDTH / 2;
     let neededHeight = PANORAMA_HEIGHT;
@@ -425,6 +447,8 @@ export class Sky {
       this.bakedCentre = centre;
       this.bakedHalfWidth = radius;
       this.bakedHeight = height;
+      this.lastBakeFrame = frame;
+      this.lastBakeTime = time;
     } finally {
       renderer.setRenderTarget(previousTarget);
     }

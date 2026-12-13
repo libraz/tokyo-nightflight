@@ -11,15 +11,27 @@ import { TilesRenderer, WGS84_ELLIPSOID } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin, UpdateOnChangePlugin } from '3d-tiles-renderer/plugins';
 import * as THREE from 'three';
 import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { buildAkibaArcade } from './akiba-arcade.ts';
+import { buildAkibaElectronics } from './akiba-electronics.ts';
+import { ARCADE_HOST_ID, ELECTRONICS_HOST_ID } from './akiba-fronts.ts';
+import { AKIBA_HULIC_ID, buildAkibaHulicDetails } from './akiba-hulic.ts';
+import { AKIBA_SUMITOMO_ID, buildAkibaSumitomoDetails } from './akiba-sumitomo.ts';
 import { BeaconBatch } from './beacon-batch.ts';
 import { buildBillboardGeometry } from './billboard-geometry.ts';
 import { createBillboardMaterial } from './billboard-material.ts';
+import { CENTRAL_EAST_ID, CENTRAL_WEST_ID } from './central-road.ts';
+import { buildCentralEast } from './central-road-east.ts';
+import { buildCentralWest } from './central-road-west.ts';
 import {
   BUILDING_PROFILES,
+  CENTER_GML_ID,
+  CITY_HALL_TWO_GML_ID,
   COCOON_GML_ID,
   COMFORIA_GML_ID,
+  FUJI_GML_ID,
   HIKARIE_GML_ID,
   KABUKI_GML_ID,
+  KEIO_GML_ID,
   KIND_BRIDGE,
   KIND_CITY_HALL,
   KIND_OFFICE,
@@ -28,38 +40,131 @@ import {
   KIND_SKYTREE,
   LANDMARK_RADIUS,
   LANDMARKS,
+  MITSUI_GML_ID,
+  NOMURA_GML_ID,
+  OPERA_GML_ID,
   PARK_TOWER_GML_ID,
   PROFILE_STRIDE,
   SCRAMBLE_GML_ID,
   SKYTREE,
   SOMPO_GML_ID,
+  SUMITOMO_GML_ID,
   USAGE_KIND,
 } from './city-features.ts';
+import { buildCityHallDetails } from './city-hall.ts';
+import { buildCityHallTwoDetails } from './city-hall-two.ts';
 import { beaconFragment, beaconVertex, buildingFragment, buildingVertex } from './city-shaders.ts';
+import { buildCocoonHall } from './cocoon-hall.ts';
 import { buildCocoonDetails } from './cocoon-tower.ts';
 import { buildComforiaDetails } from './comforia.ts';
+import { buildCrossDetails } from './cross-shinjuku.ts';
+import { buildDaibiruDetails, DAIBIRU_ID } from './daibiru.ts';
 import { BRIDGE_TILESETS, BUILDING_TILESETS, TEXTURED_TILESETS } from './datasets.ts';
+import { buildEkimaeDetails } from './ekimae.ts';
 import type { SharedUniforms } from './environment.ts';
+import { buildFujiDetails, FUJI_SURFACE } from './fuji-tv.ts';
 import { GEOID_HEIGHT, ORIGIN_LAT, ORIGIN_LON } from './geo.ts';
+import { buildGinzaPlaceDetails, GINZA_PLACE_ID } from './ginza-place.ts';
+import { buildGinzaSixDetails, GINZA_SIX_ID } from './ginza-six.ts';
+import {
+  buildMatsuyaDetails,
+  buildMitsukoshiDetails,
+  MATSUYA_ID,
+  MITSUKOSHI_ID,
+} from './ginza-stores.ts';
 import { buildHikarieDetails } from './hikarie.ts';
+import { buildIchibanGate, GATE_HOST_ID } from './ichiban-gate.ts';
 import { buildKabukichoDetails } from './kabukicho-tower.ts';
+import { buildKeioDetails } from './keio-plaza.ts';
 import { createDetailMaterial } from './landmark-detail-material.ts';
+import { buildMagnetDetails } from './magnet.ts';
+import { buildMitsuiDetails } from './mitsui.ts';
+import { buildNomuraDetails } from './nomura.ts';
+import { buildOperaDetails } from './opera-city.ts';
+import { buildPachinkoDetails, PACHINKO_HOST_ID } from './pachinko.ts';
+import { buildParkFacade } from './park-facade.ts';
+import { buildQfrontDetails, QFRONT_GML_ID } from './qfront.ts';
+import { buildRadioKaikanDetails, RADIO_GML_ID } from './radio-kaikan.ts';
+import { EKIMAE_ID, MAGNET_ID } from './shibuya-fronts.ts';
 import { buildShibuyaSkyDetails } from './shibuya-sky.ts';
+import { SHIBUYA109_ID } from './shibuya109.ts';
+import { build109Cylinder } from './shibuya109-cylinder.ts';
+import { build109Wings } from './shibuya109-wings.ts';
+import { buildCenterDetails } from './shinjuku-center.ts';
+import { CROSS_ID, YUNIKA_ID } from './shinjuku-fronts.ts';
 import { buildParkTowerDetails } from './shinjuku-park-tower.ts';
+import { buildTohoDetails } from './shinjuku-toho.ts';
+import { buildShopSigns, createShopSignMaterial } from './shop-signs.ts';
 import { buildSkytreeDetails } from './skytree-mast.ts';
 import { buildSompoDetails } from './sompo.ts';
+import { buildSumitomoDetails } from './sumitomo.ts';
+import { buildSunshineDetails, SUNSHINE_ID } from './sunshine.ts';
+import { buildSunshinePrinceDetails } from './sunshine-prince.ts';
+import { buildSunshineRoofDetails } from './sunshine-roof.ts';
+import { TOHO_GML_ID } from './toho-fronts.ts';
+import { UDX_ID } from './udx.ts';
+import { buildUdxPodium } from './udx-podium.ts';
+import { buildUdxTower } from './udx-tower.ts';
+import { buildWakoDetails, WAKO_ID } from './wako.ts';
+import { YODOBASHI_ID } from './yodobashi.ts';
+import { buildYodobashiDetails } from './yodobashi-exterior.ts';
+import { buildYunikaDetails } from './yunika.ts';
+
+const CITY_HALL_GML_ID = 'bldg_94caaf2f-dec2-41a7-8b0f-06ecd0fac6c7';
 
 // Detail meshes follow their host tile through visibility changes and eviction.
 const LANDMARK_DETAILS = [
+  [`gml:${SUNSHINE_ID}`, 'Sunshine 60', buildSunshineDetails],
+  [`gml:${SUNSHINE_ID}`, 'Sunshine City Prince Hotel', buildSunshinePrinceDetails],
+  [`gml:${SUNSHINE_ID}`, 'Sunshine aquarium and planetarium', buildSunshineRoofDetails],
+  [`gml:${GINZA_SIX_ID}`, 'Ginza Six gardens and eaves', buildGinzaSixDetails],
+  [`gml:${WAKO_ID}`, 'Wako clock tower', buildWakoDetails],
+  [`gml:${GINZA_PLACE_ID}`, 'Ginza Place fretwork', buildGinzaPlaceDetails],
+  [`gml:${MITSUKOSHI_ID}`, 'Ginza Mitsukoshi', buildMitsukoshiDetails],
+  [`gml:${MATSUYA_ID}`, 'Matsuya Ginza', buildMatsuyaDetails],
+  [`gml:${CITY_HALL_GML_ID}`, 'City Hall twin crowns', buildCityHallDetails],
+  [`gml:${CITY_HALL_TWO_GML_ID}`, 'City Hall Two stepped piers', buildCityHallTwoDetails],
+  [`gml:${OPERA_GML_ID}`, 'Opera City crown and mullions', buildOperaDetails],
+  [`gml:${NOMURA_GML_ID}`, 'Nomura facade fins', buildNomuraDetails],
+  [`gml:${CENTER_GML_ID}`, 'Shinjuku Center piers', buildCenterDetails],
+  [`gml:${KEIO_GML_ID}`, 'Keio Plaza hotel wings', buildKeioDetails],
+  [`gml:${SUMITOMO_GML_ID}`, 'Sumitomo tower frames', buildSumitomoDetails],
+  [`gml:${SHIBUYA109_ID}`, 'SHIBUYA109 cylinder', build109Cylinder],
+  [`gml:${SHIBUYA109_ID}`, 'SHIBUYA109 wings', build109Wings],
+  [`gml:${DAIBIRU_ID}`, 'Akihabara Daibiru', buildDaibiruDetails],
+  [`gml:${AKIBA_HULIC_ID}`, 'Hulic Akihabara Tower', buildAkibaHulicDetails],
+  [`gml:${AKIBA_SUMITOMO_ID}`, 'Sumitomo Akihabara Ekimae', buildAkibaSumitomoDetails],
+  [`gml:${YODOBASHI_ID}`, 'Yodobashi Akiba', buildYodobashiDetails],
+  [`gml:${UDX_ID}`, 'UDX podium', buildUdxPodium],
+  [`gml:${UDX_ID}`, 'UDX tower', buildUdxTower],
+  [`gml:${CENTRAL_EAST_ID}`, 'Central Road east', buildCentralEast],
+  [`gml:${CENTRAL_WEST_ID}`, 'Central Road west', buildCentralWest],
+  [`gml:${CROSS_ID}`, 'Cross Shinjuku facade', buildCrossDetails],
+  [`gml:${TOHO_GML_ID}`, 'Shinjuku Toho cinema', buildTohoDetails],
+  [`gml:${YUNIKA_ID}`, 'Yunika facade', buildYunikaDetails],
+  [`gml:${MAGNET_ID}`, 'Magnet facade', buildMagnetDetails],
+  [`gml:${EKIMAE_ID}`, 'Ekimae facade', buildEkimaeDetails],
+  [`gml:${ARCADE_HOST_ID}`, 'Akiba arcade', buildAkibaArcade],
+  [`gml:${ELECTRONICS_HOST_ID}`, 'Akiba electronics', buildAkibaElectronics],
+  [`gml:${GATE_HOST_ID}`, 'Ichibangai gate', buildIchibanGate],
+  [`gml:${PACHINKO_HOST_ID}`, 'Pachinko hall', buildPachinkoDetails],
+  [`gml:${MITSUI_GML_ID}`, 'Mitsui end frames', buildMitsuiDetails],
+  [`gml:${RADIO_GML_ID}`, 'Radio Kaikan frontage', buildRadioKaikanDetails],
+  [`gml:${QFRONT_GML_ID}`, 'QFRONT facade', buildQfrontDetails],
   [`gml:${HIKARIE_GML_ID}`, 'Hikarie frames', buildHikarieDetails],
   [`gml:${SOMPO_GML_ID}`, 'Sompo headquarters ribs', buildSompoDetails],
+  [`gml:${COCOON_GML_ID}`, 'Cocoon Hall panels', buildCocoonHall],
   [`gml:${COCOON_GML_ID}`, 'Cocoon Tower lattice', buildCocoonDetails],
   [`gml:${SCRAMBLE_GML_ID}`, 'Shibuya Sky deck', buildShibuyaSkyDetails],
   [`gml:${COMFORIA_GML_ID}`, 'Comforia balconies and pool', buildComforiaDetails],
   [`gml:${KABUKI_GML_ID}`, 'Tokyu Kabukicho Tower fins', buildKabukichoDetails],
+  [`gml:${PARK_TOWER_GML_ID}`, 'Park Tower facade', buildParkFacade],
   [`gml:${PARK_TOWER_GML_ID}`, 'Shinjuku Park Tower roofs', buildParkTowerDetails],
 ] as const;
 
+// Most streamed IDs have no profile. Avoid interning each ID as an object key.
+const PROFILE_BY_GML_ID = new Map(Object.entries(BUILDING_PROFILES));
+const MIN_LANDMARK_HEIGHT = Math.min(...LANDMARKS.map((mark) => mark.minHeight));
 const UNKNOWN_TOWER_HEIGHT = 45;
 
 /** Screen-space error in pixels a tile may show before its children are loaded. */
@@ -67,6 +172,11 @@ const ERROR_TARGET = 20;
 const LOD_REFERENCE_HEIGHT = 900;
 /** Tilesets are re-evaluated in rotation, this many frames per full round. */
 const UPDATE_GROUPS = 3;
+/** In stable night flight, refresh a tileset group after this much camera movement. */
+const TRAVERSAL_DISTANCE = 6;
+const TRAVERSAL_ANGLE = THREE.MathUtils.degToRad(0.4);
+const TRAVERSAL_QUATERNION_DOT = Math.cos(TRAVERSAL_ANGLE / 2);
+const TRAVERSAL_INTERVAL = 0.1;
 
 /** Buildings at or above this height carry aviation obstruction lights. */
 const BEACON_MIN_HEIGHT = 60;
@@ -77,6 +187,11 @@ function beaconPhase(kind: number, seed: number): number {
   if (kind === KIND_BRIDGE || kind === KIND_SKYTREE) return seed;
   const flashingShare = 0.65;
   return seed < flashingShare ? seed / flashingShare : -1;
+}
+
+function setCityResolution(tiles: TilesRenderer, camera: THREE.PerspectiveCamera): void {
+  const width = Math.round(LOD_REFERENCE_HEIGHT * camera.aspect);
+  tiles.setResolution(camera, width, LOD_REFERENCE_HEIGHT);
 }
 
 /**
@@ -90,12 +205,15 @@ const skipMaterials = {
   loadMaterial: () => Promise.resolve(placeholderMaterial),
 };
 
+/** Tile cache ceiling on a desktop browser. */
+const DESKTOP_CACHE_BYTES = 2.4 * 2 ** 30;
+
 /** Longest side a photo atlas keeps; full size would fill the tile cache several times over. */
 const MAX_ATLAS_SIDE = 512;
 /** Walls are seen at a slant far more often than face on. */
 const ATLAS_ANISOTROPY = 8;
 
-/** Drop attributes unused by the night shader and store small tile indices as 16 bit. */
+/** Drop unused attributes and compact static normals and small tile indices. */
 export function optimizeBuildingGeometry(geometry: THREE.BufferGeometry, hasPhotos: boolean): void {
   const index = geometry.getIndex();
   const position = geometry.getAttribute('position');
@@ -104,6 +222,32 @@ export function optimizeBuildingGeometry(geometry: THREE.BufferGeometry, hasPhot
     const compact = new THREE.Uint16BufferAttribute(index.array, index.itemSize);
     compact.setUsage(index.usage);
     geometry.setIndex(compact);
+  }
+
+  // Signed normalized shorts halve normal storage without changing the shader input.
+  const normal = geometry.getAttribute('normal');
+  if (
+    normal instanceof THREE.BufferAttribute &&
+    normal.array instanceof Float32Array &&
+    normal.itemSize === 3 &&
+    normal.count === position.count &&
+    normal.usage === THREE.StaticDrawUsage
+  ) {
+    const packed = new Int16Array(normal.array.length);
+    let valid = true;
+    for (let i = 0; i < normal.array.length; i++) {
+      const value = normal.array[i];
+      if (!(value >= -1 && value <= 1)) {
+        valid = false;
+        break;
+      }
+      packed[i] = Math.round(value * 32767);
+    }
+    if (valid) {
+      const compact = new THREE.BufferAttribute(packed, 3, true);
+      compact.setUsage(normal.usage);
+      geometry.setAttribute('normal', compact);
+    }
   }
 
   geometry.deleteAttribute('color');
@@ -204,13 +348,24 @@ interface MeshFeatureData {
   metadata: StructuralMetadataLike | undefined;
 }
 
+type DetailGeometryBuilder = () => THREE.BufferGeometry;
+
+interface TileExtras {
+  local: THREE.BufferGeometry[];
+  shared: DetailGeometryBuilder[];
+}
+
+interface SharedDetailGeometry {
+  geometry: THREE.BufferGeometry;
+  references: number;
+}
+
 const REPLACED_BUILDINGS = new Set([
   'bldg_d840231c-8174-4086-9ca6-6417886b0fda', // Japan National Stadium
   'bldg_7aff4a51-be8b-405b-abe4-ac489697cbc8', // Tokyo Tower
   'bldg_369e50ad-eaf1-4484-9d31-9802cc32ab5a', // Tokyo Dome
   'bldg_8b2eb60e-e8c1-44d9-a5a5-ba0732763ae4', // South-east concourse
 ]);
-const CITY_HALL_GML_ID = 'bldg_94caaf2f-dec2-41a7-8b0f-06ecd0fac6c7';
 
 /** 3D Tiles 1.0: a b3dm batch table attached to the tile scene. */
 function batchTableSource(table: BatchTableLike): FeatureSource {
@@ -233,6 +388,7 @@ function structuralSource(metadata: StructuralMetadataLike): FeatureSource {
 
 export class City {
   readonly group = new THREE.Group();
+  private readonly camera: THREE.PerspectiveCamera;
   private readonly tilesets: TilesRenderer[] = [];
   private readonly failedRoots = new Set<TilesRenderer>();
   private readonly frame = new THREE.Matrix4();
@@ -240,17 +396,40 @@ export class City {
   private readonly ordinaryBuildingMaterial: THREE.ShaderMaterial;
   private readonly beaconMaterial: THREE.ShaderMaterial;
   private readonly beacons: BeaconBatch;
+  private fujiMaterial?: THREE.ShaderMaterial;
+  private shopSignMaterial?: THREE.ShaderMaterial;
   private detailMaterial?: THREE.ShaderMaterial;
+  private readonly daylightBillboardMaterial: THREE.ShaderMaterial;
   private readonly billboardMaterial: THREE.ShaderMaterial;
-  private readonly tileExtras = new WeakMap<THREE.Object3D, THREE.BufferGeometry[]>();
+  private readonly tileExtras = new WeakMap<THREE.Object3D, TileExtras>();
+  private readonly sharedDetails = new Map<DetailGeometryBuilder, SharedDetailGeometry>();
   /** Centre of each loaded tile in the local frame. */
   private readonly centres = new WeakMap<THREE.Object3D, THREE.Vector3>();
   private readonly uniforms: SharedUniforms;
+  private previewCamera: THREE.PerspectiveCamera | null = null;
+  private readonly traversalDirty = Array<boolean>(UPDATE_GROUPS).fill(true);
+  private readonly pendingTraversal = new Set<TilesRenderer>();
+  private readonly traversalSamples = Array.from({ length: UPDATE_GROUPS }, () => ({
+    cameraPosition: new THREE.Vector3(),
+    cameraQuaternion: new THREE.Quaternion(),
+    previewPosition: new THREE.Vector3(),
+    previewQuaternion: new THREE.Quaternion(),
+    time: Number.NEGATIVE_INFINITY,
+  }));
   private tick = 0;
   private visibilityRevision = 0;
 
-  /** `photos` selects photo textures where a ward has them; without, every ward is procedural. */
-  constructor(camera: THREE.PerspectiveCamera, uniforms: SharedUniforms, photos: boolean) {
+  /**
+   * `photos` selects photo textures where a ward has them; without, every ward is procedural.
+   * `cacheBytes` is the tile cache ceiling; unloading begins at two thirds of it.
+   */
+  constructor(
+    camera: THREE.PerspectiveCamera,
+    uniforms: SharedUniforms,
+    photos: boolean,
+    cacheBytes = DESKTOP_CACHE_BYTES,
+  ) {
+    this.camera = camera;
     this.uniforms = uniforms;
     this.buildingMaterial = new THREE.ShaderMaterial({
       vertexShader: buildingVertex,
@@ -264,6 +443,14 @@ export class City {
       defines: { STANDARD_BUILDING: '' },
     });
     this.billboardMaterial = createBillboardMaterial(uniforms);
+    // UDX runs during the day. Share the atlas textures and shader program,
+    // while keeping the daylight visibility switch local to its tile.
+    const { vertexShader, fragmentShader } = this.billboardMaterial;
+    this.daylightBillboardMaterial = new THREE.ShaderMaterial({
+      uniforms: this.billboardMaterial.uniforms,
+      vertexShader,
+      fragmentShader,
+    });
     this.beaconMaterial = new THREE.ShaderMaterial({
       vertexShader: beaconVertex,
       fragmentShader: beaconFragment,
@@ -295,6 +482,9 @@ export class City {
     for (const { url, bridge, textured } of sources) {
       const tiles = new TilesRenderer(url);
       tiles.registerPlugin(new UpdateOnChangePlugin());
+      tiles.addEventListener('needs-update', () => {
+        this.pendingTraversal.add(tiles);
+      });
       tiles.registerPlugin(
         new GLTFExtensionsPlugin({
           dracoLoader: draco,
@@ -328,8 +518,8 @@ export class City {
     const cache = this.tilesets[0].lruCache;
     cache.minSize = 40000;
     cache.maxSize = 60000;
-    cache.minBytesSize = 1.6 * 2 ** 30;
-    cache.maxBytesSize = 2.4 * 2 ** 30;
+    cache.minBytesSize = (cacheBytes * 2) / 3;
+    cache.maxBytesSize = cacheBytes;
 
     // With no root yet, update only starts the tileset.json request. Overlap
     // these requests with GPU setup; keep geometry traversal staggered below.
@@ -341,19 +531,65 @@ export class City {
    * a high-density display does not multiply the geometry it asks for.
    */
   setAspect(camera: THREE.PerspectiveCamera): void {
-    const width = Math.round(LOD_REFERENCE_HEIGHT * camera.aspect);
-    for (const tiles of this.tilesets) tiles.setResolution(camera, width, LOD_REFERENCE_HEIGHT);
+    for (const tiles of this.tilesets) setCityResolution(tiles, camera);
+    if (this.previewCamera) {
+      for (const tiles of this.tilesets) setCityResolution(tiles, this.previewCamera);
+    }
+    this.traversalDirty.fill(true);
   }
 
-  /** Re-evaluates one group of tilesets; the rest keep what they are showing. */
-  update(): void {
+  /** Maintains the route look-ahead view and re-evaluates one group of tilesets. */
+  update(previewCamera: THREE.PerspectiveCamera | null = null): void {
+    if (previewCamera !== this.previewCamera) {
+      for (const tiles of this.tilesets) {
+        if (this.previewCamera) tiles.deleteCamera(this.previewCamera);
+        if (previewCamera) {
+          tiles.setCamera(previewCamera);
+          setCityResolution(tiles, previewCamera);
+        }
+      }
+      this.previewCamera = previewCamera;
+      this.traversalDirty.fill(true);
+    }
+
     const lit = this.uniforms.uLights.value > 0;
     this.beaconMaterial.visible = lit;
     this.billboardMaterial.visible = lit;
     const group = this.tick++ % UPDATE_GROUPS;
-    this.tilesets.forEach((tiles, i) => {
-      if (i % UPDATE_GROUPS === group) tiles.update();
-    });
+    let fullVisit = true;
+    // Reuse the group's selection for small movements in both views. Loader
+    // events can refresh one tileset without shifting the group's full visit.
+    if (previewCamera && this.uniforms.uNightSky.value === 1) {
+      const sample = this.traversalSamples[group];
+      const now = this.uniforms.uTime.value;
+      const canReuse =
+        !this.traversalDirty[group] &&
+        now - sample.time + 1e-6 < TRAVERSAL_INTERVAL &&
+        sample.cameraPosition.distanceToSquared(this.camera.position) < TRAVERSAL_DISTANCE ** 2 &&
+        sample.previewPosition.distanceToSquared(previewCamera.position) <
+          TRAVERSAL_DISTANCE ** 2 &&
+        Math.abs(sample.cameraQuaternion.dot(this.camera.quaternion)) >= TRAVERSAL_QUATERNION_DOT &&
+        Math.abs(sample.previewQuaternion.dot(previewCamera.quaternion)) >=
+          TRAVERSAL_QUATERNION_DOT;
+      fullVisit = !canReuse;
+      if (fullVisit) {
+        sample.cameraPosition.copy(this.camera.position);
+        sample.cameraQuaternion.copy(this.camera.quaternion);
+        sample.previewPosition.copy(previewCamera.position);
+        sample.previewQuaternion.copy(previewCamera.quaternion);
+        sample.time = now;
+        this.traversalDirty[group] = false;
+      }
+    } else {
+      this.traversalDirty[group] = true;
+    }
+    for (let i = group; i < this.tilesets.length; i += UPDATE_GROUPS) {
+      const tiles = this.tilesets[i];
+      if (!fullVisit && !this.pendingTraversal.has(tiles)) continue;
+      // Clear before update so a synchronous needs-update event is retained.
+      this.pendingTraversal.delete(tiles);
+      tiles.update();
+    }
   }
 
   /** A failed source cannot hold up the remaining districts. */
@@ -418,7 +654,6 @@ export class City {
     const sceneSource = batchTable && batchTableSource(batchTable);
     const sceneLocal = new THREE.Matrix4();
     const meshLocal = new THREE.Matrix4();
-    const vertex = new THREE.Vector3();
     const meshes: MeshFeatureData[] = [];
     const features = new Map<string, FeatureStats>();
 
@@ -452,6 +687,12 @@ export class City {
       // A feature can span several glTF meshes. Accumulate its true footprint and height
       // by CityGML identity so every mesh receives the same ground datum and height.
       const e = meshLocal.elements;
+      let minX = Infinity;
+      let minY = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      let maxZ = -Infinity;
       for (let i = 0; i < position.count; i++) {
         const x = position.getX(i);
         const y = position.getY(i);
@@ -459,7 +700,14 @@ export class City {
         const lx = e[0] * x + e[4] * y + e[8] * z + e[12];
         const ly = e[1] * x + e[5] * y + e[9] * z + e[13];
         const lz = e[2] * x + e[6] * y + e[10] * z + e[14];
-        data.bounds.expandByPoint(vertex.set(lx, ly, lz));
+        minX = Math.min(minX, lx);
+        maxX = Math.max(maxX, lx);
+        minZ = Math.min(minZ, lz);
+        maxZ = Math.max(maxZ, lz);
+        if (bridge) {
+          minY = Math.min(minY, ly);
+          maxY = Math.max(maxY, ly);
+        }
         const id = batchId ? batchId.getX(i) : 0;
         let stats = data.statsById[id];
         if (!stats) {
@@ -490,6 +738,9 @@ export class City {
         stats.sumZ += lz;
         stats.count++;
       }
+      // Only bridges keep survey elevation. decorate() adds grounded building heights.
+      data.bounds.min.set(minX, bridge ? minY : 0, minZ);
+      data.bounds.max.set(maxX, bridge ? maxY : 0, maxZ);
     });
 
     let standardBuilding = true;
@@ -504,7 +755,7 @@ export class City {
       if (bridge) stats.kind = KIND_BRIDGE;
       else if (stats.gmlId && REPLACED_BUILDINGS.has(stats.gmlId)) stats.kind = KIND_REPLACED;
       else if (stats.gmlId === CITY_HALL_GML_ID) stats.kind = KIND_CITY_HALL;
-      else {
+      else if (height >= MIN_LANDMARK_HEIGHT) {
         for (const mark of LANDMARKS) {
           if (
             height >= mark.minHeight &&
@@ -515,32 +766,53 @@ export class City {
           }
         }
       }
-      const profile = stats.gmlId ? (BUILDING_PROFILES[stats.gmlId] ?? 0) : 0;
+      const profile = stats.gmlId ? (PROFILE_BY_GML_ID.get(stats.gmlId) ?? 0) : 0;
       stats.encodedKind = stats.kind + PROFILE_STRIDE * profile;
       // Kinds 0–4 are generic. Any profile also puts the tile above this range.
       if (stats.encodedKind >= KIND_CITY_HALL) standardBuilding = false;
     }
 
     // Extra geometry is in local city metres, while the tile is still in ECEF.
-    const attach = (object: THREE.Mesh | THREE.Points) => {
+    const attach = (object: THREE.Mesh | THREE.Points, builder?: DetailGeometryBuilder) => {
       object.matrixAutoUpdate = false;
       object.matrix.copy(sceneLocal).invert();
       scene.add(object);
       const extras = this.tileExtras.get(scene);
-      if (extras) extras.push(object.geometry);
-      else this.tileExtras.set(scene, [object.geometry]);
+      const entry = extras ?? { local: [], shared: [] };
+      if (builder) entry.shared.push(builder);
+      else entry.local.push(object.geometry);
+      if (!extras) this.tileExtras.set(scene, entry);
     };
     if (!bridge) {
       for (const [key, name, build] of LANDMARK_DETAILS) {
         if (!features.has(key)) continue;
         this.detailMaterial ??= createDetailMaterial(this.uniforms);
-        const details = new THREE.Mesh(build(), this.detailMaterial);
+        const details = new THREE.Mesh(this.acquireDetailGeometry(build), this.detailMaterial);
         details.name = name;
-        attach(details);
+        attach(details, build);
+      }
+      if (features.has(`gml:${FUJI_GML_ID}`)) {
+        this.fujiMaterial ??= createDetailMaterial(this.uniforms, FUJI_SURFACE);
+        const fuji = new THREE.Mesh(
+          this.acquireDetailGeometry(buildFujiDetails),
+          this.fujiMaterial,
+        );
+        fuji.name = 'Fuji TV sphere and skywalks';
+        attach(fuji, buildFujiDetails);
+      }
+      const signs = buildShopSigns(features);
+      if (signs) {
+        this.shopSignMaterial ??= createShopSignMaterial(this.uniforms);
+        const print = new THREE.Mesh(signs, this.shopSignMaterial);
+        print.name = 'Shop lettering';
+        attach(print);
       }
       const panels = buildBillboardGeometry(features);
       if (panels) {
-        const screens = new THREE.Mesh(panels, this.billboardMaterial);
+        const screens = new THREE.Mesh(
+          panels,
+          features.has(`gml:${UDX_ID}`) ? this.daylightBillboardMaterial : this.billboardMaterial,
+        );
         screens.name = 'Video billboards';
         attach(screens);
       }
@@ -641,8 +913,28 @@ export class City {
     this.beacons.remove(scene);
     const extras = this.tileExtras.get(scene);
     if (!extras) return;
-    for (const geometry of extras) geometry.dispose();
+    for (const geometry of extras.local) geometry.dispose();
+    for (const builder of extras.shared) this.releaseDetailGeometry(builder);
     this.tileExtras.delete(scene);
+  }
+
+  private acquireDetailGeometry(builder: DetailGeometryBuilder): THREE.BufferGeometry {
+    let entry = this.sharedDetails.get(builder);
+    if (!entry) {
+      entry = { geometry: builder(), references: 0 };
+      this.sharedDetails.set(builder, entry);
+    }
+    entry.references++;
+    return entry.geometry;
+  }
+
+  private releaseDetailGeometry(builder: DetailGeometryBuilder): void {
+    const entry = this.sharedDetails.get(builder);
+    if (!entry) return;
+    entry.references--;
+    if (entry.references > 0) return;
+    entry.geometry.dispose();
+    this.sharedDetails.delete(builder);
   }
 
   /** Adds `aInfo` to a tile geometry and collects obstruction-light positions. */
@@ -653,8 +945,6 @@ export class City {
     const batchId = data.batchId;
     const e = data.meshLocal.elements;
     const { bounds } = data;
-    // The vertex shader grounds each building separately. Bridges retain their elevation.
-    if (!bridge) bounds.min.y = bounds.max.y = 0;
     for (let i = 0; i < vertexCount; i++) {
       const id = batchId ? batchId.getX(i) : 0;
       const stats = data.statsById[id];

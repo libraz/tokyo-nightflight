@@ -4,13 +4,31 @@ import {
   KIND_OFFICE,
   KIND_REPLACED,
   KIND_SKYTREE,
+  PROFILE_CENTER,
+  PROFILE_CITY_HALL_TWO,
+  PROFILE_FUJI,
+  PROFILE_KEIO,
+  PROFILE_MITSUI,
+  PROFILE_NOMURA,
+  PROFILE_OPERA,
+  PROFILE_PARK_TOWER,
   PROFILE_STRIDE,
+  PROFILE_SUMITOMO,
   SKYTREE,
 } from './city-features.ts';
+import { CITY_HALL_TWO_FACADE } from './city-hall-two.ts';
 import { DOCOMO_GLSL } from './docomo-lighting.ts';
+import { FUJI_OPENING } from './fuji-tv.ts';
+import { KEIO_FACADE } from './keio-plaza.ts';
 import { LANDMARK_GLSL } from './landmark-lighting.ts';
+import { MITSUI_FACADE } from './mitsui.ts';
+import { NOMURA_FACADE } from './nomura.ts';
+import { OPERA_FACADE } from './opera-city.ts';
+import { PARK_FACADE } from './park-facade.ts';
 import { ATMOSPHERE_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
+import { CENTER_FACADE } from './shinjuku-center.ts';
 import { SKYTREE_GLSL } from './skytree-lighting.ts';
+import { SUMITOMO_FACADE } from './sumitomo-facade.ts';
 
 // Keep vertex math identical across variants. Compiling out the replacement
 // branch on ordinary tiles shifts some building edges in Chrome.
@@ -140,13 +158,15 @@ vec3 cityHallLight(float below, vec2 g, vec2 fw, float glass, float pier, vec3 n
   float room = hash21(floor(g));
   float office = mix(occupied * (0.16 + 0.31 * room), 0.095,
     smoothstep(0.5, 1.5, max(fw.x, fw.y)));
-  float deck = 1.0 - smoothstep(1.4, 3.5, abs(below - 28.0));
+  float deck = floorZone(g.y * 4.5, 201.0, 208.0);
+  float lounge = mix(0.16 + 0.12*room, 0.22, smoothstep(0.3,1.0,fw.x));
   float lower = smoothstep(138.0, 194.0, below);
   float wallTexture = 0.44 + 0.56 * valueNoise(g * vec2(0.23, 0.11));
   light += vec3(0.010, 0.013, 0.019) * lower * wallTexture
     * (1.0 - 0.32 * glass) * (0.62 + 0.38 * pier);
   light += vec3(0.71, 0.81, 1.0) * glass
-    * (office * smoothstep(48.0, 55.0, below) + 0.27 * deck);
+    * office * smoothstep(48.0, 55.0, below);
+  light += vec3(1.0,0.87,0.69)*glass*deck*lounge;
 
   // Occasional subdued projection drift over ENE-facing stone below the crowns.
   // Its moving ribbons leave broad parts of the twin towers unlit.
@@ -212,6 +232,9 @@ void main() {
   const bool cityHall = false;
 #else
   float profile = floor(vInfo.w / ${PROFILE_STRIDE}.0);
+  if (profile == ${PROFILE_FUJI}.0) {
+    ${FUJI_OPENING}
+  }
   float kind = vInfo.w - profile * ${PROFILE_STRIDE}.0;
   bool cityHall = kind == ${KIND_CITY_HALL}.0;
   bool docomo = kind == ${KIND_DOCOMO}.0;
@@ -269,6 +292,18 @@ void main() {
 #ifndef STANDARD_BUILDING
   if (cityHall) {
     pane = paneCoverage(f, fw, vec2(0.22, 0.23), vec2(0.78, 0.78));
+    // Tall, paired panes across the two 45th-floor observation rooms.
+    // The mechanical levels below them and the roof plant have no office grid.
+    vec2 viewPane = paneCoverage(vec2(f.x,(h-202.0)/5.0), fw*vec2(1.0,0.9),
+      vec2(0.06,0.06),vec2(0.94,0.93));
+    float mullion = skyLine(g.x-0.5,0.024);
+    float transom = skyLine((h-205.65)/5.0,0.021);
+    viewPane *= vec2(1.0-mullion,1.0-transom);
+    // Centre the crown windows between the stone lintels at 4.5 m spacing.
+    vec2 upper = paneCoverage(fract(g-vec2(0.0,214.5/4.5)), fw,
+      vec2(0.22,0.23),vec2(0.78,0.78));
+    if (h >= 214.8) pane = upper*(1.0-step(241.5,h));
+    else if (h >= 191.0) pane = viewPane*floorZone(h,201.0,208.0);
     float gap = hallPierDistance(g.x);
     float aa = clamp(0.5 * fw.x, 0.02, 0.4);
     hallPier = mix(1.0 - smoothstep(0.46 - aa, 0.46 + aa, gap), 0.31, smoothstep(0.5, 1.5, fw.x));
@@ -331,10 +366,27 @@ void main() {
   float lowRise = 1.0 - smoothstep(14.0, 48.0, height);
   float quietLowRise = lowRise * (1.0 - smoothstep(0.035, 0.28, max(centre, spill * 0.72)));
   vec3 emissive = vec3(0.0);
-  if (!cityHall && uLights > 0.0 && wall > 0.0 && kind < 9.5) {
+  bool litWall = !cityHall && uLights > 0.0 && wall > 0.0 && kind < 9.5;
+  float face = litWall ? floor(atan(n.z, n.x) * 2.54648 + 0.5) : 0.0;
+  float toMid = smoothstep(0.55, 1.45, m);
+  float roof = smoothstep(0.3, floorH * (0.9 + 1.5 * tall), height - h);
+  // Access galleries have door lamps instead of the room and office lighting below.
+  bool gallery = false;
+  if (litWall && (isResidential > 0.5 || (other > 0.5 && r4 < 0.6 && height > 16.0))) {
+    float quadrant = floor(face * 0.25 + 0.5);
+    gallery = hash21(vec2(quadrant, seed * 91.0)) >= 0.70;
+  }
+  if (gallery) {
+    float door = 0.036;
+    if (toMid < 1.0) {
+      vec2 d = (f - vec2(0.5, 0.80)) * vec2(bay, floorH);
+      float radius2 = max(0.05, m * m * bay * bay * 0.5);
+      door = exp(-dot(d, d) / radius2) * (0.05 / radius2) * 2.4 * step(hash21(cell + seed), 0.93);
+    }
+    emissive = vec3(0.88, 0.95, 1.0) * mix(door, 0.036, toMid) * wall * roof;
+  } else if (litWall) {
     // Offices share lighting across a lease, sometimes spanning several floors.
     // Each face has its own lift cores and unglazed structural bays.
-    float face = floor(atan(n.z, n.x) * 2.54648 + 0.5);
     float facade = hash21(vec2(face, seed * 107.0));
     float leaseFloors = 1.0 + floor(3.0 * r1);
     float tenant = floor(cell.y / leaseFloors);
@@ -343,7 +395,6 @@ void main() {
     // Narrower suites keep occupied offices from reading as vertical stripes.
     float leaseAcross = max(2.0, zoneBays * 0.42);
     float leaseColumn = floor(cell.x / leaseAcross);
-    float core = hash21(vec2(zone, facade * 29.0));
     // Most buildings have only a modest share of occupied rooms. Keep that
     // decision stable per building so a few busy blocks stand out naturally.
     float buildingActivity = smoothstep(0.12, 0.88, hash11(seed * 67.3 + 8.1));
@@ -352,9 +403,13 @@ void main() {
     // floors resolve as coherent towers when their individual windows merge.
     activityScale = mix(activityScale, mix(0.78, 1.22, buildingActivity), officeFacade);
     activityScale = mix(activityScale, 1.0, smoothstep(0.12, 0.55, centre));
-    float glazing = mix(1.0, smoothstep(0.05, 0.24, core), ribbon * tall);
     float coreAcross = fw.x / mix(1.0, zoneBays, ribbon);
-    glazing = mix(glazing, 0.9, smoothstep(0.4, 1.4, coreAcross));
+    float glazing = 0.9;
+    if (coreAcross < 1.4) {
+      float core = hash21(vec2(zone, facade * 29.0));
+      glazing = mix(1.0, smoothstep(0.05, 0.24, core), ribbon * tall);
+      glazing = mix(glazing, 0.9, smoothstep(0.4, 1.4, coreAcross));
+    }
     float activity = mix(0.21, 0.58, r3) + 0.12 * isHotel + 0.13 * isCommercial;
     float street = 1.0 - smoothstep(3.5, 6.0, h);
     float lobby = street * (0.12 + 0.75 * spill) * (0.25 + 0.75 * ribbon);
@@ -366,7 +421,6 @@ void main() {
     // Quiet low-rise blocks keep a few lit rooms, with more windows surviving
     // near station streets and in consistently busy buildings.
     occupancy *= mix(1.0, mix(0.46, 0.76, buildingActivity), quietLowRise);
-    float toMid = smoothstep(0.55, 1.45, m);
     float across = smoothstep(0.48, 1.7, fw.x / mix(1.0, leaseAcross, ribbon));
     float distant = max(vertical, across);
     // As floors shrink below a few pixels, the window frame and the dark
@@ -440,7 +494,6 @@ void main() {
       light *= mix(1.0, serviceBand, plantStyle * officeFacade);
     }
     light = mix(light, mean, vertical);
-    float roof = smoothstep(0.3, floorH * (0.9 + 1.5 * tall), height - h);
     float incidence = smoothstep(0.03, 0.68, abs(dot(n, view)));
     float gain = mix(0.42, 1.0, incidence) * (0.72 + 1.63 * r4 * r4);
     float stationGlass = coolDistrict * smoothstep(18.0, 55.0, height)
@@ -451,11 +504,16 @@ void main() {
     // Once floors merge, keep their area-averaged light unchanged.
     gain /= 1.0 + mix(0.62, 0.28, ribbon) * light * gain * (1.0 - vertical);
     float quiet = mix(0.16, 1.0, smoothstep(0.08, 0.19, hash11(seed * 5.1 + 0.9)));
-    float tenantTint = hash21(vec2(tenant, seed * 19.0));
-    float kelvin = mix(hash21(cell * 3.1 + seed), tenantTint, ribbon);
-    float cool = smoothstep(0.29, 0.68, 0.43 * kelvin + 0.57 * r2 + 0.105 * ribbon);
-    vec3 lamp = mix(vec3(1.0, 0.70, 0.34), vec3(0.65, 0.80, 1.0), cool);
-    lamp = mix(lamp, mix(vec3(1.0, 0.76, 0.44), vec3(0.63, 0.78, 1.0), 0.42 * ribbon + 0.55 * r2), distant);
+    // Once panes merge, only the larger lease can still have an individual tint.
+    float leaseDetail = 1.0 - smoothstep(0.35, 1.0, fw.y / leaseFloors);
+    float tenantTint = (distant < 1.0 || leaseDetail > 0.0) ? hash21(vec2(tenant, seed * 19.0)) : 0.0;
+    vec3 lamp = mix(vec3(1.0, 0.76, 0.44), vec3(0.63, 0.78, 1.0), 0.42 * ribbon + 0.55 * r2);
+    if (distant < 1.0) {
+      float kelvin = mix(hash21(cell * 3.1 + seed), tenantTint, ribbon);
+      float cool = smoothstep(0.29, 0.68, 0.43 * kelvin + 0.57 * r2 + 0.105 * ribbon);
+      vec3 pane = mix(vec3(1.0, 0.70, 0.34), vec3(0.65, 0.80, 1.0), cool);
+      lamp = mix(pane, lamp, distant);
+    }
     // Apartment towers keep a warm mix of occupied rooms even when the
     // panes merge. Offices retain the cooler colour of their ceiling lights.
     float apartments = (1.0 - ribbon) * smoothstep(16.0, 55.0, height);
@@ -486,7 +544,6 @@ void main() {
       lamp = mix(lamp, bank, reach * (0.50 + 0.36 * distant));
       // A tenant's colour survives after individual panes merge. Fade to
       // the building colour once the whole lease is smaller than a pixel.
-      float leaseDetail = 1.0 - smoothstep(0.35, 1.0, fw.y / leaseFloors);
       vec3 ceilingLight = mix(vec3(1.0, 0.72, 0.32), vec3(0.55, 0.73, 1.0),
         smoothstep(0.22, 0.43, tenantTint));
       lamp = mix(lamp, ceilingLight, 0.75 * officeWindows * leaseDetail);
@@ -513,9 +570,10 @@ void main() {
       vec2 group = g / rooms;
       vec2 span = fw / rooms;
       float resolved = 1.0 - smoothstep(0.24, 0.68, max(span.x, span.y));
-      if (resolved > 0.0) {
-        vec2 key = floor(group) + vec2(seed, facade) * 57.0;
-        float power = hash21(key);
+      vec2 key = floor(group) + vec2(seed, facade) * 57.0;
+      float power = resolved > 0.0 ? hash21(key) : 0.0;
+      float bright = smoothstep(0.46, 0.98, power) * (0.42 + 0.58 * buildingActivity);
+      if (bright > 0.0 && roof > 0.0 && incidence > 0.0) {
         vec2 centreUV = vec2(0.5) + (vec2(hash21(key + 3.4), hash21(key + 6.7)) - 0.5)
           * vec2(0.46, 0.42);
         vec2 uv = fract(group);
@@ -527,7 +585,6 @@ void main() {
         // Fade the tail before the neighbouring group picks a different room.
         spot *= 1.0 - smoothstep(0.41, 0.50, max(abs(uv.x - 0.5), abs(uv.y - 0.5)));
         float reach = smoothstep(1100.0, 2500.0, vDist) * resolved;
-        float bright = smoothstep(0.46, 0.98, power) * (0.42 + 0.58 * buildingActivity);
         vec3 tint = mix(vec3(1.0, 0.58, 0.23), vec3(0.46, 0.70, 1.0),
           smoothstep(0.20, 0.64, r2 + 0.27 * ribbon - 0.20 * apartments));
         emissive += tint * (1.12 * spot * bright * reach * wall * roof * incidence * quiet);
@@ -543,7 +600,7 @@ void main() {
 
     // Tall storefront and office lobby panes form larger, quieter light banks.
     // Their stable spacing and filtered edges vary with the frontage lights.
-    if ((isCommercial > 0.5 || isOffice > 0.5) && h < 16.0) {
+    if ((isCommercial > 0.5 || isOffice > 0.5) && glass > 0.0 && h > 1.2 && h < 15.0) {
       float frontage = smoothstep(0.04, 0.42, spill + 0.72 * centre);
       float bankSpacing = 26.0 + 10.0 * hash11(seed * 29.1 + face * 3.7);
       float bankCoord = u / bankSpacing;
@@ -563,19 +620,8 @@ void main() {
       emissive += lobbyColor * glass * wall * roof * lobbyBank * (0.22 + 0.78 * frontage);
     }
 
-    // Flats open onto an access gallery on one side: a lamp by every front door.
-    float quadrant = floor(face * 0.25 + 0.5);
-    float gallery = (isResidential + other * (1.0 - step(0.6, r4)) * smoothstep(12.0, 20.0, height))
-      * step(0.70, hash21(vec2(quadrant, seed * 91.0)));
-    if (gallery > 0.5) {
-      vec2 d = (f - vec2(0.5, 0.80)) * vec2(bay, floorH);
-      float radius2 = max(0.05, m * m * bay * bay * 0.5);
-      float door = exp(-dot(d, d) / radius2) * (0.05 / radius2) * 2.4 * step(hash21(cell + seed), 0.93);
-      emissive = vec3(0.88, 0.95, 1.0) * mix(door, 0.036, toMid) * wall * roof;
-    }
-
     // Small static shop signs. Large screens are placed by building ID.
-    if (isCommercial > 0.5 && h < 12.0) {
+    if (isCommercial > 0.5 && h < 12.0 && m < 1.35) {
       vec2 sg = vec2(u / 5.5, h / 7.0);
       vec2 sc = floor(sg);
       vec2 sf = fract(sg);
@@ -593,7 +639,16 @@ void main() {
   vec3 concrete = mix(vec3(0.30, 0.295, 0.28), vec3(0.60, 0.58, 0.54), r2);
   vec3 accent = mix(vec3(0.42, 0.29, 0.22), vec3(0.42, 0.47, 0.53), r1);
   vec3 wallAlbedo = mix(concrete, accent, step(0.74, r3) * 0.8);
-  if (cityHall) wallAlbedo = vec3(0.38, 0.39, 0.41) * (0.78 + 0.31 * hallPier);
+#ifndef STANDARD_BUILDING
+  if (cityHall) {
+    float joints = max(skyLine(g.x*2.0,0.024),skyLine(g.y*3.0,0.023));
+    float louver = floorZone(h,191.0,201.0)+floorZone(h,208.0,214.0);
+    float slots = louver*(1.0-hallPier)*skyLine(h/0.48,0.21);
+    wallAlbedo = vec3(0.38,0.39,0.41)*(0.78+0.31*hallPier)
+      *(1.0-0.24*joints)*(1.0-0.66*slots);
+    wallAlbedo *= 1.0-step(243.2,h)*(0.28+0.32*skyLine(h/0.65,0.16));
+  }
+#endif
   vec3 roofAlbedo = mix(vec3(0.27, 0.28, 0.29), vec3(0.50, 0.50, 0.48), hash11(seed * 7.7 + 0.4));
   roofAlbedo = mix(roofAlbedo, vec3(0.22, 0.34, 0.27), step(0.92, r1) * (1.0 - tall));
   vec3 albedo = mix(roofAlbedo, wallAlbedo, wall);
@@ -608,7 +663,9 @@ void main() {
 #ifdef USE_PHOTO
   roofDetail *= mix(0.10, 0.56, uLights);
   // The photograph carries its own windows and finishes; keep only a hint of gloss.
-  albedo = texture2D(uMap, vUv).rgb * PHOTO_GAIN;
+  vec3 atlas = texture2D(uMap, vUv).rgb * PHOTO_GAIN;
+  // Keep the measured deck, louvers and window grid under the crown frames.
+  albedo = mix(atlas,albedo,float(cityHall)*wall*smoothstep(189.0,191.0,h));
   // Pale sunlit concrete in the atlas is less likely to transmit room light.
   float masonry = smoothstep(0.13, 0.52, dot(albedo, vec3(0.25, 0.65, 0.10)));
   emissive *= 1.0 - 0.52 * masonry;
@@ -666,9 +723,11 @@ void main() {
   float wash = 0.0;
   if (uLights > 0.0) {
     wash = valueNoise(vPos.xz / 47.0 + seed * 5.0);
-    vec3 bounce = mix(streetLampColor(vPos.xz), vec3(0.54, 0.68, 1.0), 0.76);
-    lighting += bounce * spill * exp(-max(h, 0.0) / 22.0) * 0.40 * wall * uLights
-      * (1.0 - 0.62 * quietLowRise);
+    if (wall > 0.0 && spill > 0.0) {
+      vec3 bounce = mix(streetLampColor(vPos.xz), vec3(0.54, 0.68, 1.0), 0.76);
+      lighting += bounce * spill * exp(-max(h, 0.0) / 22.0) * 0.40 * wall * uLights
+        * (1.0 - 0.62 * quietLowRise);
+    }
   }
   vec3 reflection = vec3(0.0);
 #ifndef STANDARD_BUILDING
@@ -813,7 +872,7 @@ void main() {
       if (cityHall) {
         // The two observation towers rise from a mostly dark office block.
         // The streamed model includes rooftop equipment above the 243 m cornice.
-        float below = height - h - (height > 250.0 ? 18.0 : 1.5);
+        float below = 243.1 - h;
         emissive *= 0.24 + 0.60 * (1.0 - smoothstep(8.0, 30.0, h));
         emissive += wall * cityHallLight(below, g, fw, glass, hallPier, n);
       }
@@ -860,8 +919,26 @@ void main() {
     emissive = emissive * (0.26 * offices) + towerLight * uLights;
     reflection *= mix(0.08, 1.0 - 0.62 * uLights, offices);
   }
-  if (profile > 0.0 && uLights > 0.0) {
+  if (profile == ${PROFILE_CITY_HALL_TWO}.0) {
+    ${CITY_HALL_TWO_FACADE}
+  } else if (profile == ${PROFILE_PARK_TOWER}.0) {
+    ${PARK_FACADE}
+  } else if (profile == ${PROFILE_OPERA}.0) {
+    ${OPERA_FACADE}
+  } else if (profile == ${PROFILE_NOMURA}.0) {
+    ${NOMURA_FACADE}
+  } else if (profile == ${PROFILE_CENTER}.0) {
+    ${CENTER_FACADE}
+  } else if (profile == ${PROFILE_KEIO}.0) {
+    ${KEIO_FACADE}
+  } else if (profile > 0.0 && uLights > 0.0) {
     landmarkLight(profile, vPos, n, height, wall, emissive, reflection);
+  }
+  if (profile == ${PROFILE_SUMITOMO}.0) {
+    ${SUMITOMO_FACADE}
+  }
+  if (profile == ${PROFILE_MITSUI}.0) {
+    ${MITSUI_FACADE}
   }
 #endif
   vec3 color = albedo * lighting + reflection;

@@ -5,15 +5,20 @@ import {
   ArrayCamera,
   Frustum,
   FrustumArray,
+  HalfFloatType,
   Matrix4,
   Mesh,
   NotEqualStencilFunc,
   Object3D,
   PerspectiveCamera,
   ReplaceStencilOp,
+  RGBAFormat,
+  RGBFormat,
   Scene,
   ShaderMaterial,
+  UnsignedInt101111Type,
   type WebGLRenderer,
+  type WebGLRenderTarget,
 } from 'three';
 import { createUniforms } from '../src/environment.ts';
 import { createPark } from '../src/park.ts';
@@ -23,9 +28,10 @@ import { Water } from '../src/water.ts';
 function setup(t: TestContext) {
   // The shoreline lamp raster is independent of the reflection decision.
   provideCanvasStub(t);
+  const uniforms = createUniforms();
   const water = new Water(
     { scale: 1, water: { positions: [100, 100, 300, 100, 200, 300], indices: [0, 1, 2] } },
-    createUniforms(),
+    uniforms,
   );
   const scene = new Scene();
   const sky = new Object3D();
@@ -33,7 +39,23 @@ function setup(t: TestContext) {
   camera.position.set(200, 300, 500);
   camera.lookAt(200, 0, 200);
   camera.updateMatrixWorld();
-  return { water, scene, sky, camera };
+  return { water, scene, sky, camera, uniforms };
+}
+
+function reflectionRenderer(scene: Scene) {
+  let sceneRenders = 0;
+  const renderer = {
+    autoClear: true,
+    autoClearColor: true,
+    autoClearDepth: true,
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    clear() {},
+    render(object: Object3D) {
+      if (object === scene) sceneRenders++;
+    },
+  } as unknown as WebGLRenderer;
+  return { renderer, sceneRenders: () => sceneRenders };
 }
 
 function provideCanvasStub(t: TestContext) {
@@ -181,6 +203,61 @@ test('nearby water can trigger a reflection before examining the outer bay', (t)
   assert.equal(hidden.mock.callCount(), 1);
 });
 
+test('mirror color targets use packed HDR only at supported sample counts', (t) => {
+  for (const [hdr, samples, direct, usePackedScene] of [
+    [true, [8, 4, 2], false, true],
+    [true, [2], false, false],
+    [true, [4], true, false],
+    [false, [], false, false],
+  ] as const) {
+    const { water, scene, sky, camera } = setup(t);
+    const targets: WebGLRenderTarget[] = [];
+    let formatChecks = 0;
+    let sampleChecks = 0;
+    const gl = {
+      RENDERBUFFER: 1,
+      R11F_G11F_B10F: 2,
+      SAMPLES: 3,
+      getInternalformatParameter(...args: number[]) {
+        assert.deepEqual(args, [1, 2, 3]);
+        sampleChecks++;
+        return new Int32Array(samples);
+      },
+    };
+    const renderer = Object.assign(reflectionRenderer(scene).renderer, {
+      extensions: {
+        has(name: string) {
+          if (name === 'WEBGL_multisampled_render_to_texture') return direct;
+          assert.equal(name, 'EXT_color_buffer_float');
+          formatChecks++;
+          return hdr;
+        },
+      },
+      getContext: () => gl,
+      setRenderTarget(target: WebGLRenderTarget | null) {
+        if (target) targets.push(target);
+      },
+    });
+    for (const width of [640, 1280]) {
+      targets.length = 0;
+      water.setSize(width, 720);
+      water.renderReflection(renderer, scene, camera, sky, () => [], 20000, true);
+      const [mirror, filtered] = targets;
+      assert.equal(mirror.samples, 4);
+      assert.equal(mirror.width, width / 2);
+      assert.equal(mirror.texture.format, usePackedScene ? RGBFormat : RGBAFormat);
+      assert.equal(mirror.texture.type, usePackedScene ? UnsignedInt101111Type : HalfFloatType);
+      assert.equal(filtered.width, width / 4);
+      assert.equal(filtered.height, 184);
+      assert.equal(filtered.texture.format, hdr ? RGBFormat : RGBAFormat);
+      assert.equal(filtered.texture.type, hdr ? UnsignedInt101111Type : HalfFloatType);
+      assert.ok(filtered.texture.generateMipmaps);
+    }
+    assert.equal(formatChecks, 1);
+    assert.equal(sampleChecks, hdr && !direct ? 1 : 0);
+  }
+});
+
 test('only the mirror scene clears, including with custom auto-clear settings', (t) => {
   const { water, scene, sky, camera } = setup(t);
   for (const [autoClear, color, depth] of [
@@ -245,4 +322,74 @@ test('a failed filter restores automatic clearing for the main view', (t) => {
     /filter failed/,
   );
   assert.equal(renderer.autoClear, true);
+});
+
+test('steady full night reuses the mirror for four frames at 60 Hz', (t) => {
+  const { water, scene, sky, camera, uniforms } = setup(t);
+  uniforms.uNightSky.value = 1;
+  uniforms.uDaylight.value = 0;
+  const { renderer, sceneRenders } = reflectionRenderer(scene);
+
+  for (let frame = 0; frame <= 12; frame++) {
+    uniforms.uTime.value = frame / 60;
+    camera.updateMatrixWorld();
+    water.renderReflection(renderer, scene, camera, sky, () => [], 20000, frame === 0);
+  }
+
+  assert.equal(sceneRenders(), 4);
+});
+
+test('daylight and lighting transitions retain the two-frame reflection cadence', (t) => {
+  const { water, scene, sky, camera, uniforms } = setup(t);
+  const { renderer, sceneRenders } = reflectionRenderer(scene);
+
+  for (let frame = 0; frame <= 8; frame++) {
+    uniforms.uTime.value = frame / 60;
+    uniforms.uDaylight.value = frame < 4 ? 1 : 0.5;
+    uniforms.uNightSky.value = frame < 4 ? 0 : 0.5;
+    water.renderReflection(renderer, scene, camera, sky, () => [], 20000, frame === 0);
+  }
+
+  assert.equal(sceneRenders(), 5);
+});
+
+test('night reflections follow fast movement and a resize refreshes immediately', (t) => {
+  const { water, scene, sky, camera, uniforms } = setup(t);
+  uniforms.uNightSky.value = 1;
+  uniforms.uDaylight.value = 0;
+  const { renderer, sceneRenders } = reflectionRenderer(scene);
+
+  uniforms.uTime.value = 0;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000, true);
+  camera.position.x += 5;
+  camera.updateMatrixWorld();
+  uniforms.uTime.value = 1 / 60;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000);
+  assert.equal(sceneRenders(), 1, 'fast motion still respects the alternating-frame limit');
+  uniforms.uTime.value = 2 / 60;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000);
+  assert.equal(sceneRenders(), 2, 'fast motion refreshes on the next scheduled frame');
+
+  water.setSize(320, 180);
+  uniforms.uTime.value = 3 / 60;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000);
+  assert.equal(sceneRenders(), 3, 'a resized reflection target is refreshed immediately');
+});
+
+test('night view turns past the angular limit use the existing cadence', (t) => {
+  const { water, scene, sky, camera, uniforms } = setup(t);
+  uniforms.uNightSky.value = 1;
+  uniforms.uDaylight.value = 0;
+  const { renderer, sceneRenders } = reflectionRenderer(scene);
+
+  uniforms.uTime.value = 0;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000, true);
+  camera.rotation.y += Math.PI / 180;
+  camera.updateMatrixWorld();
+  uniforms.uTime.value = 1 / 60;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000);
+  assert.equal(sceneRenders(), 1);
+  uniforms.uTime.value = 2 / 60;
+  water.renderReflection(renderer, scene, camera, sky, () => [], 20000);
+  assert.equal(sceneRenders(), 2);
 });

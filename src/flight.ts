@@ -50,6 +50,8 @@ const WAYPOINTS: [number, number, number][] = [
 /** Extra clearance above the route profile, in metres. */
 const ALTITUDE_OFFSET = 80;
 const LOOK_AHEAD = 520;
+const PREVIEW_SECONDS = 5;
+const MAX_PREVIEW_DISTANCE = 800;
 const BANK_AHEAD = 320;
 const BASE_PITCH = -0.3;
 const MAX_ROLL = 0.1;
@@ -94,23 +96,39 @@ export class Flight {
     this.speed = THREE.MathUtils.clamp(this.speed * factor, MIN_SPEED, MAX_SPEED);
   }
 
-  update(dt: number, camera: THREE.PerspectiveCamera): void {
-    if (!this.paused) this.progress = (this.progress + (this.speed * dt) / this.length) % 1;
-    const u = this.progress;
-    this.curve.getPointAt(u, camera.position);
-    this.curve.getPointAt((u + LOOK_AHEAD / this.length) % 1, this.ahead);
+  /** Sample the unsmoothed flight attitude without advancing the live camera. */
+  preview(camera: THREE.PerspectiveCamera): void {
+    const distance = Math.min(this.speed * PREVIEW_SECONDS, MAX_PREVIEW_DISTANCE);
+    const u = (this.progress + distance / this.length) % 1;
+    const yaw = this.sampleHeading(u, camera.position);
+    camera.rotation.set(this.pitch, yaw + this.yawOffset, this.sampleBank(u), 'YXZ');
+    camera.updateMatrixWorld();
+  }
 
-    const targetYaw = Math.atan2(
-      camera.position.x - this.ahead.x,
-      camera.position.z - this.ahead.z,
-    );
+  private get pitch(): number {
+    return THREE.MathUtils.clamp(BASE_PITCH + this.pitchOffset, -1.45, 0.6);
+  }
+
+  private sampleHeading(u: number, position: THREE.Vector3): number {
+    this.curve.getPointAt(u, position);
+    this.curve.getPointAt((u + LOOK_AHEAD / this.length) % 1, this.ahead);
+    return Math.atan2(position.x - this.ahead.x, position.z - this.ahead.z);
+  }
+
+  private sampleBank(u: number): number {
     this.curve.getTangentAt(u, this.tangentNow);
     this.curve.getTangentAt((u + BANK_AHEAD / this.length) % 1, this.tangentNext);
     const turn = wrapAngle(
       Math.atan2(-this.tangentNext.x, -this.tangentNext.z) -
         Math.atan2(-this.tangentNow.x, -this.tangentNow.z),
     );
-    const targetRoll = THREE.MathUtils.clamp(turn * 0.35, -MAX_ROLL, MAX_ROLL);
+    return THREE.MathUtils.clamp(turn * 0.35, -MAX_ROLL, MAX_ROLL);
+  }
+
+  update(dt: number, camera: THREE.PerspectiveCamera): void {
+    if (!this.paused) this.progress = (this.progress + (this.speed * dt) / this.length) % 1;
+    const targetYaw = this.sampleHeading(this.progress, camera.position);
+    const targetRoll = this.sampleBank(this.progress);
 
     if (this.initialised) {
       const k = 1 - Math.exp(-dt * 2.5);
@@ -122,7 +140,6 @@ export class Flight {
       this.initialised = true;
     }
 
-    const pitch = THREE.MathUtils.clamp(BASE_PITCH + this.pitchOffset, -1.45, 0.6);
-    camera.rotation.set(pitch, this.yaw + this.yawOffset, this.roll, 'YXZ');
+    camera.rotation.set(this.pitch, this.yaw + this.yawOffset, this.roll, 'YXZ');
   }
 }
