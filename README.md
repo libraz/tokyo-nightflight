@@ -52,14 +52,15 @@ yarn tiles      # mirror the PLATEAU tiles to storage of your own
 
 The page does not load buildings from PLATEAU directly. `yarn tiles` downloads the tilesets once, repacks them into what the page needs (geometry re-encoded with shared vertices, textures scaled down to the size they are drawn at, attributes the page never reads dropped), gzips them, and uploads the result with rclone; `src/datasets.ts` points at that copy. Run it only to host a copy of your own, and see the header of `scripts/mirror-tiles.ts` for the steps.
 
-| Input        | Action                |
-| ------------ | --------------------- |
-| Drag         | Look around           |
-| Double-click | Reset the view        |
-| Wheel        | Change speed          |
-| Space        | Pause                 |
-| T            | Switch day and night  |
-| H            | Hide or show the text |
+| Input        | Action                     |
+| ------------ | -------------------------- |
+| Drag         | Look around                |
+| Double-click | Reset the view             |
+| Wheel        | Change speed               |
+| Space        | Pause                      |
+| T            | Switch day and night       |
+| H            | Hide or show the text      |
+| W            | Toggle wireframe rendering |
 
 Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the flight; where the browser blocks sound until the page is used, it starts on the first click, tap or key press. The track was generated with Suno and normalized to −23 LUFS with libsonare.
 
