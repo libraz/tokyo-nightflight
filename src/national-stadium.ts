@@ -76,6 +76,10 @@ void main() {
     float gutter = smoothstep(117.1, 117.6, radius) * (1.0 - smoothstep(118.4, 118.9, radius));
     emit *= 1.0 - 0.78 * gutter;
     paint *= 1.0 - 0.65 * gutter;
+    float innerCoping = smoothstep(53.2, 53.8, radius)
+      * (1.0 - smoothstep(55.2, 55.8, radius)) * smoothstep(47.24, 47.39, h);
+    paint = mix(paint, vec3(0.40, 0.45, 0.47), innerCoping * 0.32);
+    emit += cool * innerCoping * 0.024;
   } else if (vPart == ${S.Gallery}.0) {
     float bay = u * 120.0;
     float col = slats(bay, 0.108);

@@ -82,8 +82,14 @@ void main() {
     paint = vec3(0.80, 0.81, 0.79) * fabric;
     float glow = 0.45 + 0.55 * max(dot(n, normalize(vec3(-0.5, 0.75, 0.4))), 0.0);
     float rim = 1.0 - smoothstep(0.0, 0.10, vPanel.y);
+    // The membrane diffuses light from the concourse. Keep the pools broad
+    // enough to read from the flight path, with a darker garden side.
+    float towardGate = dot(vLocal.xz, vec2(0.63, 0.78));
+    float entrance = smoothstep(-80.0, 98.0, towardGate);
+    float ring = smoothstep(0.0, 0.16, vPanel.y) * (1.0 - smoothstep(0.16, 0.72, vPanel.y));
+    float transmitted = (0.005 + 0.033 * entrance) * ring;
     emit = fabric * (vec3(0.019, 0.019, 0.020) * glow
-      + vec3(0.0, 0.005, 0.028) * rim);
+      + vec3(1.0, 0.88, 0.70) * transmitted + vec3(0.0, 0.005, 0.028) * rim);
   } else if (vPart == ${DOME_STRUCTURE}.0) {
     if (h <= 0.24 && n.y > 0.9) {
       vec2 ground = vWorld.xz;
@@ -129,7 +135,18 @@ void main() {
     paint = vec3(0.32, 0.51, 0.66);
     emit = vec3(0.009, 0.135, 0.82);
   } else {
-    emit = vec3(0.21, 0.14, 0.08) * (0.16 + 0.28 * front + spill);
+    if (vPanel.y < -1.5) {
+      paint = vec3(0.48, 0.36, 0.22);
+      emit = vec3(0.08, 0.036, 0.012);
+    } else if (vPanel.y < -0.5) {
+      paint = vec3(0.16, 0.10, 0.042);
+      emit = vec3(0.78, 0.34, 0.07);
+    } else if (vPanel.y < 0.5) {
+      paint = mix(vec3(0.18, 0.16, 0.13), vec3(0.43, 0.39, 0.32), smoothstep(0.2, 0.9, n.y));
+      emit = vec3(0.06, 0.03, 0.01);
+    } else {
+      emit = vec3(0.21, 0.14, 0.08) * (0.16 + 0.28 * front + spill);
+    }
   }
   vec3 lighting = uAmbient * (0.61 + 0.39 * max(n.y, 0.0))
        + uKeyColor * max(dot(n, uKeyDir), 0.0);

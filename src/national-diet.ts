@@ -19,6 +19,7 @@ const ROOF = 1;
 const COLUMN = 2;
 const TOWER = 3;
 const CROWN = 4;
+const SKYLIGHT = 5;
 
 const palettes: Record<number, [THREE.Color, THREE.Vector3]> = {
   [STONE]: [new THREE.Color(0.57, 0.51, 0.4), new THREE.Vector3(0.067, 0.062, 0.054)],
@@ -26,6 +27,7 @@ const palettes: Record<number, [THREE.Color, THREE.Vector3]> = {
   [COLUMN]: [new THREE.Color(0.66, 0.59, 0.47), new THREE.Vector3(0.049, 0.054, 0.052)],
   [TOWER]: [new THREE.Color(0.63, 0.55, 0.42), new THREE.Vector3(0.44, 0.55, 0.52)],
   [CROWN]: [new THREE.Color(0.46, 0.42, 0.36), new THREE.Vector3(0.026, 0.037, 0.045)],
+  [SKYLIGHT]: [new THREE.Color(0.52, 0.36, 0.2), new THREE.Vector3(0.16, 0.076, 0.026)],
 };
 
 function typed(geometry: THREE.BufferGeometry, type: number): THREE.BufferGeometry {
@@ -113,7 +115,7 @@ const vertexShader = /* glsl */ `
   varying vec3 vWorld;
   varying vec3 vLocal;
   varying vec3 vNormal;
-  varying float vType;
+  flat varying float vType;
   varying vec3 vPaint;
   varying vec3 vEmission;
   void main() {
@@ -131,7 +133,7 @@ const fragmentShader = /* glsl */ `
   varying vec3 vWorld;
   varying vec3 vLocal;
   varying vec3 vNormal;
-  varying float vType;
+  flat varying float vType;
   varying vec3 vPaint;
   varying vec3 vEmission;
   ${HASH_GLSL}
@@ -188,6 +190,7 @@ const fragmentShader = /* glsl */ `
       wash = vEmission * azimuth * (0.32 + 0.67 * wall);
       wash += vec3(0.26, 0.26, 0.19) * lip * wall * float(h > 50.7 && h < 60.6);
     }
+    if (vType == 5.0) wash = vEmission * (0.62 + 0.38 * wall);
     if (vType == 0.0 && vLocal.x > 43.0 && abs(vLocal.z) < 17.0) wash *= 0.34;
     vec3 windows = vec3(0.25, 0.15, 0.065) * openings * occupied;
     float dist = distance(cameraPosition, vWorld);
@@ -218,6 +221,18 @@ export function createNationalDiet(uniforms: SharedUniforms): THREE.Mesh {
   }
   wing(0, 0, WIDTH, 34, WALL_HEIGHT);
 
+  // Each chamber has a raised, warm-lit monitor set along the roof ridge.
+  for (const side of [-1, 1]) {
+    const x = -5;
+    const z = side * 51;
+    box(geometries, CROWN, 5.4, 0.935, 24, x, 25.6675, z);
+    box(geometries, SKYLIGHT, 4.4, 1.0, 22, x, 26.635, z);
+    for (let i = 0; i < 9; i++) {
+      box(geometries, CROWN, 4.55, 1.0, 0.12, x, 26.635, z + (i - 4) * 2.65);
+    }
+    roof(geometries, ROOF, 4.9, 23.5, 0.7, x, 27.135, z, 0.9);
+  }
+
   // Recess the entrance behind the flat lintel and square piers.
   const porticoX = halfW + 4;
   box(geometries, STONE, 10, 6, 31, porticoX - 1.2, 3, 0);
@@ -240,6 +255,13 @@ export function createNationalDiet(uniforms: SharedUniforms): THREE.Mesh {
     for (const h of [30.2, 41.7, 44.7]) {
       box(geometries, TOWER, 1.6, 1.2, 21, 14.4 * side, h, 0);
       box(geometries, TOWER, 21, 1.2, 1.6, 0, h, 14.4 * side);
+    }
+  }
+  // Projecting stone piers break up the five recessed bays of the lantern.
+  for (const along of [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5]) {
+    for (const side of [-1, 1]) {
+      box(geometries, TOWER, 0.8, 8.3, 1.25, side * 14.25, 35.55, along);
+      box(geometries, TOWER, 1.25, 8.3, 0.8, along, 35.55, side * 14.25);
     }
   }
   box(geometries, CROWN, 26, 1.5, 26, 0, 46.15, 0);

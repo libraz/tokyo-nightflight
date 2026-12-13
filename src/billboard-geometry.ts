@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { neonSites } from './neon-sites.ts';
 
 interface Panel {
   bottom: number;
@@ -116,6 +117,22 @@ export function buildBillboardGeometry(
   const banners: number[] = [];
   const aspects: number[] = [];
   const indices: number[] = [];
+  const addQuad = (
+    corners: readonly [number, number, number][],
+    style: number,
+    seed: number,
+    aspect: number,
+  ) => {
+    const base = positions.length / 3;
+    positions.push(...corners.flat());
+    uv.push(0, 0, 1, 0, 0, 1, 1, 1);
+    for (let i = 0; i < 4; i++) {
+      seeds.push(seed);
+      banners.push(style);
+      aspects.push(aspect);
+    }
+    indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+  };
   for (const { building, path, panels, count, seed } of sites) {
     if (!features.has(`gml:${building}`)) continue;
     // Centre the panels along the actual wall length. Split at every corner
@@ -149,6 +166,87 @@ export function buildBillboardGeometry(
           indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
         }
       }
+    }
+  }
+  const districtStyles = {
+    kabukicho: [4, 5, 6, 7],
+    akihabara: [8, 9, 10],
+    shibuya: [11, 12, 13],
+  } as const;
+  for (const { building, district, path, bottom, height } of neonSites) {
+    if (!features.has(`gml:${building}`)) continue;
+    // Derive the layout from the host, so adding a site leaves the other streets intact.
+    const siteIndex = Number.parseInt(building.slice(5, 9), 16);
+    const length = Math.hypot(path[1][0] - path[0][0], path[1][1] - path[0][1]);
+    const styles = districtStyles[district];
+    const layout = siteIndex % 7;
+    const point = (x: number, y: number): [number, number, number] => [
+      THREE.MathUtils.lerp(path[0][0], path[1][0], x / length),
+      bottom + y,
+      THREE.MathUtils.lerp(path[0][1], path[1][1], x / length),
+    ];
+    const panel = (x: number, y: number, w: number, h: number, offset: number) => {
+      const style = styles[(siteIndex + offset) % styles.length];
+      addQuad(
+        [point(x, y), point(x + w, y), point(x, y + h), point(x + w, y + h)],
+        style,
+        ((siteIndex % 97) + offset) / 19,
+        w / h,
+      );
+    };
+
+    // The largest signs sit above the tenant bands, visible over the opposite roofs.
+    const crown = height > 14 && layout !== 5;
+    const signHeight = Math.min(height * 0.43, layout % 2 ? 10 : 7);
+    const lowerHeight = crown ? height - signHeight - 1.4 : height;
+    if (crown) {
+      const vertical = length < 12 && layout % 2 === 1;
+      const width = vertical ? signHeight * 0.38 : Math.min(length - 1, signHeight * 2.8);
+      const x = vertical ? (layout === 1 ? 0.5 : length - width - 0.5) : (length - width) / 2;
+      panel(x, height - signHeight - 0.5, width, signHeight, 0);
+    }
+    const rows = Math.min(layout === 2 ? 4 : 3, Math.max(1, Math.floor(lowerHeight / 4.5)));
+    const rowStep = lowerHeight / rows;
+    for (let row = 0; row < rows; row++) {
+      const wide = row === 0 && (layout === 0 || layout === 3 || layout === 6);
+      const columns = Math.max(1, Math.round(length / (wide ? 14 : 6.5)));
+      const width = (length - 0.4) / columns;
+      const band = Math.min(rowStep - 0.65, wide ? 4.5 : layout === 5 ? 2.9 : 2.1);
+      for (let col = 0; col < columns; col++) {
+        panel(0.4 + col * width, 0.35 + row * rowStep, width - 0.4, band, 1 + row + col);
+      }
+    }
+    const bladeCount = siteIndex % 4 === 0 ? 0 : Math.min(3, Math.ceil(length / 18));
+    const dx = path[1][0] - path[0][0];
+    const dz = path[1][1] - path[0][1];
+    const nx = -dz / length;
+    const nz = dx / length;
+    for (let blade = 0; blade < bladeCount; blade++) {
+      const along = (length * (blade + 1)) / (bladeCount + 1);
+      const x = path[0][0] + (dx / length) * along;
+      const z = path[0][1] + (dz / length) * along;
+      const projection = 1.05 + ((siteIndex + blade) % 3) * 0.24;
+      const signHeight = Math.min(3.6, Math.max(2.1, height * 0.18));
+      const signBottom = bottom + Math.min(4.5, height * 0.22) + (blade % 2) * 1.5;
+      const style = styles[(siteIndex + blade + 1) % styles.length];
+      if (signBottom + signHeight > bottom + height) continue;
+      const outerX = x + nx * projection;
+      const outerZ = z + nz * projection;
+      const corners: [number, number, number][] = [
+        [x, signBottom, z],
+        [outerX, signBottom, outerZ],
+        [x, signBottom + signHeight, z],
+        [outerX, signBottom + signHeight, outerZ],
+      ];
+      addQuad(corners, style, ((siteIndex % 97) + blade) / 29, projection / signHeight);
+      // Back face uses the opposite winding and reversed image direction so
+      // Japanese type remains readable from either direction along the street.
+      addQuad(
+        [corners[1], corners[0], corners[3], corners[2]],
+        style,
+        ((siteIndex % 97) + blade) / 29,
+        projection / signHeight,
+      );
     }
   }
   if (!positions.length) return null;

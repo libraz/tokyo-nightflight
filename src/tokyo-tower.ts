@@ -25,7 +25,12 @@ function pointAt(radius: number, angle: number, y: number): THREE.Vector3 {
 }
 
 /** A square footprint with clipped corners, extruded vertically in tower space. */
-function chamferedPrism(radius: number, height: number, y: number): THREE.BufferGeometry {
+function chamferedPrism(
+  radius: number,
+  height: number,
+  y: number,
+  topRadius = radius,
+): THREE.BufferGeometry {
   const corners = CORNER_ANGLES.map((angle) => pointAt(radius, angle, 0));
   const outline = new THREE.Shape();
   const cut = CORNER_CUT;
@@ -37,9 +42,22 @@ function chamferedPrism(radius: number, height: number, y: number): THREE.Buffer
   outline.moveTo(points[0].x, -points[0].z);
   for (let i = 1; i < points.length; i++) outline.lineTo(points[i].x, -points[i].z);
   outline.closePath();
-  return new THREE.ExtrudeGeometry(outline, { depth: height, bevelEnabled: false })
+  const geometry = new THREE.ExtrudeGeometry(outline, { depth: height, bevelEnabled: false })
     .rotateX(-Math.PI / 2)
     .translate(0, y, 0);
+  // Keep the bottom ring on the steel bearings and flare the upper ring out to the glazing.
+  if (topRadius !== radius) {
+    const position = geometry.getAttribute('position');
+    const scale = topRadius / radius;
+    for (let i = 0; i < position.count; i++) {
+      if (position.getY(i) > y + height / 2) {
+        position.setX(i, position.getX(i) * scale);
+        position.setZ(i, position.getZ(i) * scale);
+      }
+    }
+    geometry.computeVertexNormals();
+  }
+  return geometry;
 }
 
 function taperedShaft(
@@ -411,6 +429,15 @@ function material(uniforms: SharedUniforms, part: string, gain = 1): THREE.Shade
           occupied = mix(occupied, 0.67, smoothstep(0.4, 1.0, pixel.x));
           paint = mix(vec3(0.19,0.22,0.24),vec3(0.018,0.032,0.045), pane);
           lit = vec3(0.018,0.014,0.010) + vec3(0.88,0.55,0.22) * (0.065 * wall + pane * occupied);
+          // A fine warm reflection separates each observatory's glazed storey.
+          float lowerRim = 1.0 - smoothstep(0.04, 0.15, abs(h - 149.0));
+          float upperRim = 1.0 - smoothstep(0.04, 0.15, abs(h - 247.75));
+          float rim = max(lowerRim, upperRim) * wall;
+          lit += vec3(0.48, 0.26, 0.10) * rim * 0.42;
+          // The outward sloping panels below each deck pick up the tower's uplights.
+          float shoulder = float(n.y < -0.2 && n.y > -0.9);
+          paint = mix(paint, vec3(0.35, 0.31, 0.27), shoulder * 0.72);
+          lit += vec3(0.50, 0.22, 0.075) * shoulder * 0.24;
         #endif
         #ifdef CORE
           float shaftWall = 1.0 - smoothstep(0.45, 0.78, abs(n.y));
@@ -506,13 +533,15 @@ export function createTokyoTower(uniforms: SharedUniforms): THREE.Group {
   // The main observatory has a wide glazed storey and a projecting roof line.
   // Its smaller upper gallery and sloped support echo the taper of the tower.
   const decks = [
-    chamferedPrism(20.5, 2.5, 142.5),
+    chamferedPrism(20.5, 2.5, 142.5, 23),
     chamferedPrism(23, 8, 145),
+    chamferedPrism(23.55, 0.38, 148.81),
     chamferedPrism(25, 0.75, 153),
     chamferedPrism(19.5, 3.5, 153.75),
     chamferedPrism(21.5, 0.7, 157.25),
-    chamferedPrism(8.5, 2.5, 242.5),
+    chamferedPrism(8.5, 2.5, 242.5, 10.5),
     chamferedPrism(10.5, 5.5, 245),
+    chamferedPrism(10.85, 0.3, 247.6),
     chamferedPrism(12.2, 0.75, 250.5),
     chamferedPrism(9, 2, 251.25),
     chamferedPrism(9.8, 0.7, 253.25),

@@ -81,7 +81,33 @@ export function stadiumGeometry(): THREE.BufferGeometry {
   to(S.Eaves, 120.2, 44.6);
   to(S.Concrete, 120.2, 45.5);
   to(S.Roof, 111, 46.6);
-  to(S.Roof, 53.5, 47.2);
+  // A raised lip catches light from the floodlights below the opening.
+  to(S.Roof, 55.5, 47.18);
+  to(S.Roof, 55.5, 47.46);
+  to(S.Roof, 53.5, 47.46);
+
+  // Every other sheet joint carries a raised rib. The roof slopes linearly
+  // across this band, so two triangular sections suffice along each seam.
+  for (let i = 0; i < SEGMENTS; i += 2) {
+    const [x, z, offset] = stations[i];
+    const first = parts.length;
+    for (const r of [109, 56]) {
+      const y = 46.6 + ((111 - r) / 55.5) * 0.58;
+      const span = i % 120 < 24 ? 69.6 / 24 : (Math.PI * r) / 96;
+      for (const lateral of [-0.16, 0, 0.16]) {
+        positions.push(
+          r * x - lateral * z,
+          y + (lateral === 0 ? 0.18 : -0.02),
+          r * z + lateral * x + offset * 34.8,
+        );
+        panels.push((i + lateral / span) / SEGMENTS, (111 - r) / 55.5);
+        parts.push(S.Roof);
+      }
+    }
+    for (let j = first; j < first + 2; j++) {
+      indices.push(j, j + 3, j + 4, j, j + 4, j + 1);
+    }
+  }
   to(S.Concrete, 53.5, 46.25);
   to(S.Floodlights, 54, 45.1);
   to(S.Soffit, 110, 40.6);

@@ -73,6 +73,106 @@ export function createDomeGeometry(): THREE.BufferGeometry {
       indices.push(a, b, b + 1, a, b + 1, a + 1);
     }
   }
+
+  // Seven shallow canopies follow the front eaves. The section distances use
+  // the same perimeter coordinates as the entrance lighting in the shader.
+  function sectionAt(u: number): THREE.Vector2 {
+    for (let i = 0; i < sections.length - 1; i++) {
+      const a = sections[i];
+      const b = sections[i + 1];
+      if (a.u >= u && b.u <= u) {
+        const t = (a.u - u) / (a.u - b.u);
+        return new THREE.Vector2(
+          THREE.MathUtils.lerp(a.x, b.x, t),
+          THREE.MathUtils.lerp(a.z, b.z, t),
+        );
+      }
+    }
+    throw new Error(`Dome perimeter has no section at ${u}`);
+  }
+
+  function quad(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    c: THREE.Vector3,
+    d: THREE.Vector3,
+    u: number,
+    marker = 0,
+  ): void {
+    const first = parts.length;
+    for (const point of [a, b, c, d]) {
+      positions.push(point.x, point.y, point.z);
+      uvs.push(u, marker);
+      parts.push(DOME_TRIM);
+    }
+    indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  }
+
+  for (let gateIndex = -3; gateIndex <= 3; gateIndex++) {
+    const center = gateIndex * 32.8;
+    const halfWidth = 5.8;
+    const columns = 4;
+    const innerTop: THREE.Vector3[] = [];
+    const outerTop: THREE.Vector3[] = [];
+    const innerBottom: THREE.Vector3[] = [];
+    const outerBottom: THREE.Vector3[] = [];
+    for (let i = 0; i <= columns; i++) {
+      const t = i / columns;
+      const u = center + (2 * t - 1) * halfWidth;
+      const section = sectionAt(u);
+      const boundary = (112 + 0.35 * Math.sin(Math.PI * t)) / HALF_SPAN;
+      const outerScale = (118 - 0.55 * Math.abs(2 * t - 1)) / HALF_SPAN;
+      const xz = (scale: number, y: number) =>
+        new THREE.Vector3(section.x * scale, y, section.y * scale);
+      const topY = (scale: number) => 6.72 - (scale * HALF_SPAN - 112) * 0.04;
+      innerTop.push(xz(boundary, topY(boundary)));
+      outerTop.push(xz(outerScale, topY(outerScale)));
+      innerBottom.push(xz(boundary, topY(boundary) - 0.46));
+      outerBottom.push(xz(outerScale, topY(outerScale) - 0.46));
+    }
+    for (let i = 0; i < columns; i++) {
+      const u = center + (((i + 0.5) / columns) * 2 - 1) * halfWidth;
+      // The top and underside are separate faces so their normals stay crisp.
+      quad(innerTop[i], outerTop[i], outerTop[i + 1], innerTop[i + 1], u);
+      quad(innerBottom[i], innerBottom[i + 1], outerBottom[i + 1], outerBottom[i], u);
+      // Close the inner edge where the canopy tucks into the existing eaves.
+      quad(innerTop[i], innerTop[i + 1], innerBottom[i + 1], innerBottom[i], u);
+      quad(outerTop[i], outerBottom[i], outerBottom[i + 1], outerTop[i + 1], u, -1);
+    }
+    // Close each canopy end with a thin, illuminated fascia.
+    for (const i of [0, columns]) {
+      const u = center + (i === 0 ? -halfWidth : halfWidth);
+      if (i === columns) quad(innerTop[i], outerTop[i], outerBottom[i], innerBottom[i], u, -1);
+      else quad(innerTop[i], innerBottom[i], outerBottom[i], outerTop[i], u, -1);
+    }
+
+    // Two stone supports land in the paved apron and meet the canopy soffit.
+    for (const supportU of [center - 4.55, center + 4.55]) {
+      const section = sectionAt(supportU);
+      const scale = 114 / HALF_SPAN;
+      const x = section.x * scale;
+      const z = section.y * scale;
+      const sides = 6;
+      const first = parts.length;
+      for (const y of [0, 6.25]) {
+        for (let side = 0; side < sides; side++) {
+          const angle = (side / sides) * Math.PI * 2;
+          positions.push(x + 0.24 * Math.cos(angle), y, z + 0.24 * Math.sin(angle));
+          uvs.push(supportU, -2);
+          parts.push(DOME_TRIM);
+        }
+      }
+      for (let side = 0; side < sides; side++) {
+        const next = (side + 1) % sides;
+        const a = first + side;
+        const b = first + sides + side;
+        const c = first + sides + next;
+        const d = first + next;
+        indices.push(a, b, c, a, c, d);
+      }
+    }
+  }
+
   // A shallow apron catches the door lighting, wider on the plaza side.
   band(DOME_STRUCTURE, [102, 0, 16], [96, 0.24, 11]);
   band(DOME_STRUCTURE, [96, 0.24, 11], [96, 1.2, 11]);

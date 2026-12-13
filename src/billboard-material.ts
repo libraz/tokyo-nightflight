@@ -1,6 +1,8 @@
 /** Animated digital ads for the surveyed building façades. */
+
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
+import { drawNeonSign } from './neon-art.ts';
 import { ATMOSPHERE_GLSL } from './shader-chunks.ts';
 
 const PANEL_WIDTH = 512;
@@ -12,6 +14,11 @@ const ATLAS_WIDTH = CELL_WIDTH * ATLAS_COLUMNS;
 const ATLAS_HEIGHT = PANEL_HEIGHT + GUTTER * 2;
 const BANNER_ATLAS_WIDTH = 1056;
 const BANNER_ATLAS_HEIGHT = 240;
+const NEON_COLUMNS = 5;
+const NEON_CELL_WIDTH = 504;
+const NEON_CELL_HEIGHT = 216;
+const NEON_ATLAS_WIDTH = NEON_COLUMNS * NEON_CELL_WIDTH;
+const NEON_ATLAS_HEIGHT = 2 * NEON_CELL_HEIGHT;
 
 function roundedRect(
   ctx: CanvasRenderingContext2D,
@@ -462,6 +469,32 @@ function createBannerAtlas(): THREE.CanvasTexture {
   return texture;
 }
 
+function createNeonAtlas(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = NEON_ATLAS_WIDTH;
+  canvas.height = NEON_ATLAS_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is required for street signs');
+  for (let style = 4; style <= 13; style++) {
+    const atlasIndex = style - 4;
+    const x = (atlasIndex % NEON_COLUMNS) * NEON_CELL_WIDTH;
+    const y = Math.floor(atlasIndex / NEON_COLUMNS) * NEON_CELL_HEIGHT;
+    ctx.save();
+    ctx.translate(x + 8, y + 8);
+    drawNeonSign(ctx, style);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = 8;
+  return texture;
+}
+
 const vertexShader = /* glsl */ `
 attribute float aSeed;
 attribute float aBanner;
@@ -489,6 +522,7 @@ void main() {
 const fragmentShader = /* glsl */ `
 uniform sampler2D uAdAtlas;
 uniform sampler2D uBannerAtlas;
+uniform sampler2D uNeonAtlas;
 uniform float uTime;
 varying vec2 vUv;
 varying vec3 vWorld;
@@ -524,6 +558,20 @@ vec3 sampleBanner(vec2 uv, float panelAspect) {
   return texture2D(uBannerAtlas, atlasUv).rgb;
 }
 
+vec3 sampleNeon(float style, vec2 uv, float panelAspect) {
+  float index = floor(style + 0.5) - 4.0;
+  vec2 cell = vec2(mod(index, ${NEON_COLUMNS}.0), floor(index / ${NEON_COLUMNS}.0));
+  vec2 origin = cell * vec2(${NEON_CELL_WIDTH}.0, ${NEON_CELL_HEIGHT}.0) + 8.0;
+  bool vertical = panelAspect < 0.8;
+  if (vertical) origin.x += 416.0;
+  vec2 extent = vec2(vertical ? 72.0 : 400.0, 200.0);
+  // Canvas rows run downwards, panel UVs start at the bottom left.
+  vec2 art = vec2(uv.x, 1.0 - uv.y);
+  vec2 pixel = origin + 0.5 + clamp(art, 0.0, 1.0) * (extent - 1.0);
+  vec2 atlasUv = pixel / vec2(${NEON_ATLAS_WIDTH}.0, ${NEON_ATLAS_HEIGHT}.0);
+  return texture2D(uNeonAtlas, vec2(atlasUv.x, 1.0 - atlasUv.y)).rgb;
+}
+
 vec3 mainArtwork(vec2 uv, float panelAspect) {
   float phase = uTime / 8.0 + vSeed * 6.0;
   float slot = floor(phase);
@@ -557,24 +605,32 @@ void main() {
     min(vUv.y, 1.0 - vUv.y));
   float edgeAA = fwidth(edge);
   float bezel = 1.0 - smoothstep(0.009 - edgeAA, 0.013 + edgeAA, edge);
-  bezel *= 1.0 - step(2.5, vBanner);
+  bool glass = vBanner > 2.5 && vBanner < 3.5;
+  if (glass) bezel = 0.0;
   vec2 inset = vec2(0.014 / aspect, 0.014);
   vec2 screenUv = (vUv - inset) / (1.0 - 2.0 * inset);
   float screenAspect = aspect * (1.0 - 2.0 * inset.x) / (1.0 - 2.0 * inset.y);
   vec3 bezelColor = vec3(0.0035, 0.006, 0.012);
   float fade = smoothstep(0.015, 0.25, uLights);
+  if (!glass && fade < 0.001) discard;
   vec3 color;
-  if (vBanner > 2.5) {
+  if (glass) {
     color = glassInfill(vUv);
+  } else if (vBanner > 3.5) {
+    color = sampleNeon(vBanner, screenUv, screenAspect);
+    // Bulbs run along both edges of the pachinko marquee.
+    if (vBanner < 4.5 && screenAspect > 0.8) {
+      float chase = 0.5 + 0.5 * cos(screenUv.x * 31.416 - 4.0 * uTime + vSeed);
+      float trim = 1.0 - smoothstep(0.02, 0.065, abs(abs(screenUv.y - 0.5) - 0.445));
+      color += vec3(1.0, 0.64, 0.12) * trim * chase;
+    }
   } else if (vBanner > 0.5) {
-    if (fade < 0.001) discard;
     color = sampleBanner(screenUv, screenAspect) * 0.86;
   } else {
-    if (fade < 0.001) discard;
     color = mainArtwork(screenUv, screenAspect);
   }
   color = mix(color, bezelColor, bezel);
-  if (vBanner < 2.5) color *= fade;
+  if (!glass) color *= fade;
   color *= lightFog(vDistance);
   color = mix(color, hazeColor(vWorld), surfaceFog(vDistance));
   gl_FragColor = vec4(color, 1.0);
@@ -584,8 +640,14 @@ void main() {
 export function createBillboardMaterial(uniforms: SharedUniforms): THREE.ShaderMaterial {
   const atlas = createAdAtlas();
   const bannerAtlas = createBannerAtlas();
+  const neonAtlas = createNeonAtlas();
   return new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, uAdAtlas: { value: atlas }, uBannerAtlas: { value: bannerAtlas } },
+    uniforms: {
+      ...uniforms,
+      uAdAtlas: { value: atlas },
+      uBannerAtlas: { value: bannerAtlas },
+      uNeonAtlas: { value: neonAtlas },
+    },
     vertexShader,
     fragmentShader,
     depthTest: true,

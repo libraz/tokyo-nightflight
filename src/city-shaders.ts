@@ -699,6 +699,25 @@ void main() {
       * (leg * (low * mix(1.0, 0.76, westPylon) + 1.04 * high)
         + crown * (0.60 - 0.27 * leg)) * deckAttenuation;
 
+    // Narrow seams break up the painted steel plates. The shaft courses
+    // turn the corners, while the crossbeam is divided along its length.
+    float steel = pier * wall * smoothstep(3.0, 5.0, h);
+    float plateShade = 1.0;
+    if (steel > 0.0) {
+      vec2 pitch = vec2(7.5, 3.8);
+      vec2 joint = fract(vec2(h - 58.0, crossSpan) / pitch + 0.5);
+      vec2 footprint = vec2(fw.y * floorH, roofPixel) / pitch;
+      vec2 seam = paneCoverage(joint, footprint, vec2(0.49), vec2(0.51));
+      float beam = (1.0 - leg) * smoothstep(115.0, 118.0, h);
+      float lip = 1.0 - smoothstep(0.25, 0.85, abs(h - 119.0));
+      float jointShadow = mix(seam.x, seam.y, beam);
+      plateShade -= steel * (0.54 * jointShadow + 0.38 * beam * lip);
+      // The centre of each shaft receives less light than its two edges.
+      float across = mix(width - 15.3, toPier, abs(face));
+      float edges = smoothstep(0.45, 2.3, abs(across));
+      flood *= plateShade * (1.0 - 0.36 * leg * (1.0 - edges));
+    }
+
     // A row of fixtures at the foot of each shaft spills onto the concrete apron.
     float apron = (1.0 - smoothstep(2.6, 3.4, h)) * max(n.y, 0.0);
     vec2 foot = vec2(toPier, width - 15.4);
@@ -708,12 +727,18 @@ void main() {
 
     // Only the main cable and backstays carry lamps. Filter the repeated bulbs
     // along the cable, preserving their energy when several fit in one pixel.
-    float cableY = 67.8 + 55.5 * pow(min(run / 285.0, 1.0), 2.0);
+    // Fit the centre of the PLATEAU cable, sampled at 15 m intervals on
+    // both faces. The backstays descend at different rates on either bank.
+    float ratio = run / 285.0;
+    float cableY = 67.42 + 58.25 * ratio * ratio - 0.001 * span;
     float backstay = smoothstep(289.0, 296.0, run) * (1.0 - smoothstep(374.0, 390.0, run));
-    if (run > 285.0) cableY = 124.0 - (run - 285.0) * (span < 0.0 ? 0.68 : 0.62);
+    if (run > 285.0) {
+      float d = run - 285.0;
+      cableY = 125.2 - d * (span < 0.0 ? 0.726 - 0.0008 * d : 0.674 - 0.00045 * d);
+    }
     float bulb = abs(fract(span / 10.5 + 0.5) - 0.5) * 10.5;
     float cable = smoothstep(10.0, 12.0, width) * (1.0 - smoothstep(15.0, 17.0, width))
-      * (1.0 - smoothstep(0.65, 1.65 + 2.8 * backstay, abs(h - cableY)))
+      * (1.0 - smoothstep(0.55, 1.05, abs(h - cableY)))
       * (1.0 - smoothstep(274.0, 281.0, run) + 0.78 * backstay);
     vec2 cableAxis = roofRotation * axis;
     float pixel = abs(dot(roofDx, cableAxis)) + abs(dot(roofDy, cableAxis));
@@ -723,7 +748,7 @@ void main() {
     float variance = 0.38 + pixel * pixel / 7.0;
     float spot = exp(-bulb * bulb / variance) * sqrt(0.38 / variance);
     float lamp = cable * (0.018 + 1.38 * mix(spot, 0.104, smoothstep(4.0, 10.5, pixel)));
-    albedo = mix(vec3(0.70, 0.72, 0.74), vec3(0.20, 0.20, 0.21), step(0.7, n.y));
+    albedo = mix(vec3(0.70, 0.72, 0.74), vec3(0.20, 0.20, 0.21), step(0.7, n.y)) * plateShade;
     // Light falls away behind the fascia and between the deck cross-members.
     float crossing = (1.0 - smoothstep(385.0, 430.0, run)) * (1.0 - smoothstep(17.0, 23.0, width));
     float loop = 1.0 - smoothstep(150.0, 205.0, length(vPos.xz - vec2(389.0,3850.0)));
@@ -827,13 +852,13 @@ void main() {
   }
 
 #ifndef STANDARD_BUILDING
-  if (docomo && uLights > 0.0) {
+  if (docomo) {
     // Only the lower offices have occupied rooms. The equipment floors and
     // antenna must not inherit the generic window grid or roof strips.
     float offices = 1.0 - smoothstep(59.0, 65.0, h);
-    emissive = emissive * (0.26 * offices) + docomoLight(vPos, n, wall) * uLights;
-    reflection *= 1.0 - uLights * (0.92 - 0.30 * offices);
-    albedo = mix(albedo, vec3(0.31, 0.35, 0.42), (1.0 - offices) * uLights * 0.78);
+    vec3 towerLight = docomoLight(vPos, n, wall, offices, albedo);
+    emissive = emissive * (0.26 * offices) + towerLight * uLights;
+    reflection *= mix(0.08, 1.0 - 0.62 * uLights, offices);
   }
   if (profile > 0.0 && uLights > 0.0) {
     landmarkLight(profile, vPos, n, height, wall, emissive, reflection);

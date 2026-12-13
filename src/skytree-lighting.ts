@@ -119,44 +119,45 @@ vec3 skytreeLight(float h, vec2 axis, vec3 view, vec3 n, float time, out vec3 st
   steelAlbedo *= 1.0 - 0.28 * innerShade;
   steelAlbedo *= 1.0 - 0.77 * gap + 0.45 * farSteel + 0.52 * coreLight;
 
-  // The lower Tembo Deck reads as several stacked slabs. Keep the soffits
-  // dark and use narrow, sparse windows through the occupied middle level.
-  float lowerDeck = smoothstep(337.0, 340.0, height)
+  // Three window ribbons sit between the projecting ledges of the flared
+  // deck. The bottom ribbon is shorter where the cone meets the shaft.
+  float lowerDeck = smoothstep(336.8, 337.4, height)
     * (1.0 - smoothstep(350.5, 353.0, height));
-  float lowerSoffit = max(
-    skySpot((height - 340.1) / 0.72),
-    skySpot((height - 345.0) / 0.58) * 0.72
-  );
   float lowerTop = skySpot((height - 350.0) / 0.78);
-  float lowerHorizontal = smoothstep(0.38, 0.86, abs(n.y));
-  float lowerUnderside = lowerSoffit * smoothstep(0.0, 0.65, -n.y);
+  float lowerHorizontal = smoothstep(0.55, 0.86, abs(n.y));
   float lowerGrid = angle / TAU * 72.0;
-  vec2 lowerCells = vec2(lowerGrid, (height - 345.0) / 1.55);
-  float mullions = skyLine(lowerCells.x, 0.36);
-  float lowerGlass = mullions * skyLine(lowerCells.y, 0.30)
-    * wall * skySpot((height - 345.2) / 2.4);
+  float level = (height - 337.5) / 5.0;
+  float mullions = skyLine(lowerGrid, 0.415);
+  float glazing = skyLine(level, 0.32) * smoothstep(337.4, 338.1, height)
+    * (1.0 - smoothstep(349.2, 349.7, height));
+  float lowerGlass = mullions * glazing * wall;
   // Recess the light behind the mullions. Its apparent alignment slides
   // past the fixed frames on an oblique approach.
   float lateral = dot(towardEye, vec2(-sin(angle), cos(angle)));
   float inset = skyLine(lowerGrid - 0.37 * lateral, 0.32);
-  float ceiling = skyGlow(height - 346.9 - 0.65 * slope, 0.52, fwidth(height));
-  float interior = wall * mullions * inset * ceiling * lowerDeck;
+  float ceiling = skyLine(level - 0.235 - 0.10 * clamp(slope, -1.0, 1.0), 0.055);
+  float interior = lowerGlass * inset * ceiling;
   float lowerRoom = mix(0.22, 0.88,
-    hash21(vec2(floor(lowerCells.x + 0.5), floor(lowerCells.y + 0.5) + 71.0)));
-  lowerRoom = mix(lowerRoom, 0.48, smoothstep(0.42, 1.1, max(fwidth(lowerCells.x), fwidth(lowerCells.y))));
+    hash21(vec2(floor(lowerGrid + 0.5), floor(level + 0.5) + 71.0)));
+  lowerRoom = mix(lowerRoom, 0.48, smoothstep(0.42, 1.1, max(fwidth(lowerGrid), fwidth(level))));
 
   // The Tembo Galleria's spiral rises around the mast between 445 and 450 m.
   // Its glazing follows that rise around the circumference. The service pier at
   // the wrap seam is kept solid so the height change has somewhere to end.
   float turn = fract(angle / TAU);
-  float galleryFloor = 445.0 + 4.8 * turn;
+  float radius = length(axis);
+  float galleryFloor = 459.0 + 4.8 * turn;
   float upperGallery = smoothstep(442.2, 444.4, height)
     * (1.0 - smoothstep(450.4, 452.7, height));
   float upperGrid = angle / TAU * 96.0;
-  float rise = height - galleryFloor;
+  // Follow the same survey elevations as the helical mesh, including the
+  // final section above the step in the original PLATEAU roof.
+  float rise = h - galleryFloor;
   float pixel = max(fwidth(rise), 0.001);
-  float pier = 1.0 - smoothstep(0.075, 0.12, abs(angle));
-  float wrap = upperGallery * wall * (1.0 - pier);
+  float pier = 1.0 - smoothstep(0.093, 0.115, abs(angle));
+  float outerGallery = smoothstep(18.6, 19.3, radius) * smoothstep(458.4, 458.8, h)
+    * (1.0 - smoothstep(466.2, 466.6, h));
+  float wrap = outerGallery * wall * radialFacing * (1.0 - pier);
   float upperGlass = skyLine(upperGrid, 0.39) * skyBand(rise - 1.1, 0.88, pixel) * wrap;
   float galleryRoom = mix(0.16, 0.74, hash11(floor(upperGrid + 0.5) + 319.0));
   galleryRoom = mix(galleryRoom, 0.45, smoothstep(0.42, 1.1, fwidth(upperGrid)));
@@ -168,13 +169,12 @@ vec3 skytreeLight(float h, vec2 axis, vec3 view, vec3 n, float time, out vec3 st
   float galleryInset = skyLine(upperGrid - 0.72 * lateral, 0.40);
   float galleryInterior = (0.16 * handrail + 0.40 * ceilingLine) * galleryInset * upperGlass;
 
-  float lowerBands = max(lowerDeck, lowerHorizontal * max(lowerSoffit, lowerTop));
-  float upperMass = max(upperGallery * wall,
-    smoothstep(459.5, 461.0, h) * (1.0 - smoothstep(463.6, 464.4, h)));
+  float upperMass = max(outerGallery, max(upperGallery * wall,
+    smoothstep(459.5, 461.0, h) * (1.0 - smoothstep(465.9, 466.4, h))));
   // The overhanging equipment floor and its roof separate the glazing
   // from the clock. Avoid drawing bright diagonal steel across this fascia.
   float fascia = smoothstep(350.0, 352.0, height) * (1.0 - smoothstep(375.1, 375.6, h));
-  float deckMass = max(max(lowerBands, upperMass), fascia);
+  float deckMass = max(max(lowerDeck, upperMass), fascia);
   float louvres = skyLine(h * 1.4, 0.18) * wall * fascia;
   steelAlbedo = mix(steelAlbedo, vec3(0.10, 0.13, 0.17) * (0.7 + louvres), fascia);
   float lowerRim = max(
@@ -182,16 +182,24 @@ vec3 skytreeLight(float h, vec2 axis, vec3 view, vec3 n, float time, out vec3 st
     skyGlow(height - 345.0, 0.54, heightPixel) * 0.78
   );
   lowerRim = max(lowerRim, skyGlow(height - 350.0, 0.62, heightPixel));
-  float upperRim = max(
-    skyGlow(height - 443.1, 0.72, heightPixel),
-    skyGlow(height - 451.0, 0.68, heightPixel)
-  );
+  float upperRim = skyGlow(height - 443.1, 0.72, heightPixel)
+    + skyGlow(rise - 2.1, 0.15, pixel) * wrap;
   float deckRim = max(lowerRim, upperRim) * wall;
-  steelAlbedo = mix(steelAlbedo, vec3(0.012, 0.020, 0.030),
-    lowerBands * (0.74 + 0.24 * lowerUnderside));
-  steelAlbedo = mix(steelAlbedo, vec3(0.010, 0.019, 0.032), upperMass * 0.88);
-  steelAlbedo = mix(steelAlbedo, vec3(0.12, 0.16, 0.20), lowerGlass * 0.52);
-  steelAlbedo = mix(steelAlbedo, vec3(0.018, 0.030, 0.044), upperGlass * 0.88);
+  // The aluminium edges stand out against the shaded undersides. On top,
+  // radial seams and an inset drainage channel break up the annular roof.
+  float roof = smoothstep(374.8, 375.0, h) * (1.0 - smoothstep(375.25, 375.5, h))
+    * max(n.y, 0.0);
+  roof = max(roof, smoothstep(458.6, 459.0, h) * (1.0 - smoothstep(466.1, 466.45, h))
+    * max(n.y, 0.0));
+  float channel = skyGlow(radius - (h < 410.0 ? 27.9 : 18.9), 0.24, fwidth(radius));
+  float roofJoint = skyLine(h < 410.0 ? lowerGrid : upperGrid, 0.023);
+  vec3 cladding = vec3(0.26, 0.31, 0.37);
+  steelAlbedo = mix(steelAlbedo, cladding * (0.42 + 0.58 * lowerHorizontal), lowerDeck);
+  steelAlbedo = mix(steelAlbedo, cladding * (0.45 + 0.55 * abs(n.y)), upperMass);
+  steelAlbedo = mix(steelAlbedo, cladding * (1.0 - 0.68 * channel - 0.28 * roofJoint), roof);
+  float edgeFacing = max(0.0, 1.0 - abs(dot(n, view)));
+  vec3 glassTint = mix(vec3(0.035, 0.078, 0.125), vec3(0.24, 0.39, 0.53), edgeFacing * edgeFacing);
+  steelAlbedo = mix(steelAlbedo, glassTint, max(lowerGlass, upperGlass));
   steelAlbedo = mix(steelAlbedo, vec3(0.075, 0.087, 0.098), pier * upperMass * 0.9);
 
   // Four banks of four tiers, with 40 panel faces around the antenna.
@@ -368,6 +376,8 @@ vec3 skytreeLight(float h, vec2 axis, vec3 view, vec3 n, float time, out vec3 st
   if (mode < 3.0) theme += gold * downlight * (mode == 1.0 ? 0.39 : 0.16);
   theme *= (1.0 - 0.96 * deckMass) * (1.0 - 0.85 * fascia);
   float interiorGain = mode == 4.0 ? 0.15 : 1.0;
+  theme += silver * roof * (0.011 + 0.014 * roofJoint) * (1.0 - 0.75 * channel) * interiorGain;
+  theme += silver * outerGallery * pier * wall * (0.016 * interiorGain);
   theme += silver * louvres * (0.012 * interiorGain);
   theme += vec3(1.0, 0.83, 0.63) * interior * (0.08 + 0.24 * lowerRoom) * interiorGain;
 
@@ -377,7 +387,7 @@ vec3 skytreeLight(float h, vec2 axis, vec3 view, vec3 n, float time, out vec3 st
   if (abs(h - rimY) < 8.0 + heightPixel) {
     float pairs = h < 412.0 ? 91.0 : 49.0;
     float rim = 1.0 - smoothstep(1.4, 3.6, abs(h - rimY) - 0.5 * heightPixel);
-    theme += silver * wall * rim * skyClock(turn, time, h - rimY, pairs, turnPixel, heightPixel);
+    theme += silver * wall * (1.0 - outerGallery) * rim * skyClock(turn, time, h - rimY, pairs, turnPixel, heightPixel);
   }
   float lowerWindowLight = lowerGlass * lowerRoom * 0.44;
   float galleryWindowLight = upperGlass * galleryRoom * 0.42;

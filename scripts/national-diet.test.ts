@@ -70,3 +70,45 @@ test('roof slopes face upward and the main entrance faces east', () => {
   assert.ok(upwardRoofFaces > 0);
   assert.ok(outwardPorticoFaces > 0);
 });
+
+test('the central lantern has raised stone piers on all four faces', () => {
+  const mesh = createNationalDiet(createUniforms());
+  const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const types = mesh.geometry.getAttribute('aType') as THREE.BufferAttribute;
+  const faces = new Set<string>();
+  for (let i = 0; i < position.count; i++) {
+    if (types.getX(i) !== 3) continue;
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    if (y > 31 && y < 40 && Math.abs(Math.abs(x) - 14.4) < 0.5 && Math.abs(z) < 13) {
+      faces.add(x > 0 ? 'east' : 'west');
+    }
+    if (y > 31 && y < 40 && Math.abs(Math.abs(z) - 14.4) < 0.5 && Math.abs(x) < 13) {
+      faces.add(z > 0 ? 'south' : 'north');
+    }
+  }
+  assert.deepEqual([...faces].sort(), ['east', 'north', 'south', 'west']);
+});
+
+test('chamber roof skylights are paired and emit warm light', () => {
+  const mesh = createNationalDiet(createUniforms());
+  const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const types = mesh.geometry.getAttribute('aType') as THREE.BufferAttribute;
+  const emissions = mesh.geometry.getAttribute('aEmission') as THREE.BufferAttribute;
+  const skylights = new Set<number>();
+  let warmVertices = 0;
+  for (let i = 0; i < position.count; i++) {
+    if (types.getX(i) !== 5) continue;
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    if (y > 25.5 && y < 28 && Math.abs(x + 5) < 2.3 && Math.abs(Math.abs(z) - 51) < 16) {
+      skylights.add(Math.sign(z));
+    }
+    if (emissions.getX(i) > 0.1 && emissions.getY(i) > 0.04 && emissions.getZ(i) > 0.01)
+      warmVertices++;
+  }
+  assert.deepEqual([...skylights].sort(), [-1, 1]);
+  assert.ok(warmVertices > 0, 'skylight glazing has warm emission');
+});

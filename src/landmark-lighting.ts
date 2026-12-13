@@ -4,6 +4,7 @@ import {
   PROFILE_CERULEAN,
   PROFILE_CITY_HALL_TWO,
   PROFILE_COCOON,
+  PROFILE_COMFORIA,
   PROFILE_FUJI,
   PROFILE_HIBIYA,
   PROFILE_HIKARIE,
@@ -83,7 +84,26 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
   float skyGain = 1.0;
   vec3 roofLight = vec3(0.0);
 
-  if (profile == ${PROFILE_KABUKI}.0) {
+  if (profile == ${PROFILE_COMFORIA}.0) {
+    // The projecting balconies and glazed pool pavilion have their own mesh.
+    float lobby = floorZone(h, 1.0, 9.8);
+    float homes = floorZone(h, 9.8, 104.3);
+    float upperLounge = floorZone(h, 104.3, 110.5);
+    float floors = skyLine((h - 9.8) / 3.15, 0.06);
+    float mullions = skyLine(along / 2.45, 0.065);
+    float structure = max(floors, mullions * 0.82);
+    retain = (0.18 * lobby + 0.16 * homes) * (1.0 - 0.48 * structure);
+    skyGain = 0.42;
+    reflection *= 1.0 - 0.24 * structure * homes * uLights;
+    float residentialRooms = roomBank(pos - vec2(0.0, 9.8), pixel,
+      vec2(2.45, 3.15), 2.0, 0.43);
+    accent += mix(warm, neutral, 0.08) * homes * residentialRooms
+      * (1.0 - structure) * 0.54;
+    accent += warm * lobby * 0.27 * roomBank(pos, pixel, vec2(2.4, 4.4), 4.0, 0.53);
+    // Warm club windows occupy the stepped wing south of the pool.
+    accent += warm * upperLounge * smoothstep(-2667.0, -2662.0, p.z)
+      * roomBank(pos - vec2(0.0, 104.3), pixel, vec2(2.2, 6.2), 3.0, 0.56) * 0.34;
+  } else if (profile == ${PROFILE_KABUKI}.0) {
     vec2 delta = p.xz - vec2(-4653.0, -2651.0);
     vec2 local = vec2(dot(delta, vec2(0.96, 0.28)), dot(delta, vec2(-0.28, 0.96)));
     float run = abs(dot(n.xz, vec2(0.96, 0.28))) > 0.7 ? local.y : local.x;
@@ -98,7 +118,14 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
     float setback = local.x > 15.0 ? 96.0 : 104.0;
     accent += fountain(run, ridge - h, pixel.x, 1.6);
     accent += fountain(run, setback - h, pixel.x, 1.8) * 0.78;
-    accent += vec3(0.006, 0.021, 0.038) * skyLine(run / 2.2, 0.07) * hotel;
+    // Rounded heads link the vertical hotel mullions in two-storey groups.
+    float bay = abs(fract(run / 2.2) - 0.5) * 2.2;
+    float below = mod(205.8 - h, 8.5);
+    float arch = length(vec2(bay, max(0.0, 1.1 - below)));
+    float frame = skyBand(arch - 1.1, 0.095, pixel.x);
+    frame = mix(frame, 0.09, smoothstep(0.7, 2.2, pixel.x));
+    float floorRail = skyLine((205.8 - h) / 4.25, 0.025);
+    accent += vec3(0.046, 0.075, 0.106) * max(frame, floorRail * 0.55) * hotel;
   } else if (profile == ${PROFILE_ROPPONGI}.0) {
     // The curved blue bays interrupt the warmer occupied office floors.
     vec2 q = p.xz - vec2(-2060.0, 1287.0);
@@ -189,13 +216,28 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
     vec2 q = p.xz - vec2(-5524.3, -1463.4);
     float north = -dot(q, vec2(0.207, 0.978));
     float block = clamp(floor(north / 38.4 + 0.5), 0.0, 2.0);
-    float roof = 216.7 - 21.7 * block;
-    float hotel = floorZone(h, 159.0, roof - 1.1);
-    float lounge = floorZone(h, roof - 7.0, roof - 1.5);
+    float roof = block < 0.5 ? 216.7 : (block < 1.5 ? 195.5 : 173.5);
+    // Each tower is offset about 20 m west as well as 35 m north.
+    vec2 centre = q + block * vec2(20.0, 35.15);
+    vec2 axis = vec2(0.981, -0.194);
+    float across = abs(dot(n.xz, axis)) > 0.7
+      ? dot(centre, vec2(-axis.y, axis.x)) : dot(centre, axis);
+    float hotel = floorZone(h, 159.0, roof - 11.5);
+    float lounge = floorZone(h, roof - 16.0, roof - 12.0);
     retain = 0.68 * (1.0 - smoothstep(155.0, 160.0, h));
     accent += warm * hotel * roomBank(pos, pixel, vec2(3.65, 4.2), 1.0, 0.35) * 0.38;
     accent += vec3(1.0, 0.77, 0.47) * lounge
       * roomBank(pos, pixel, vec2(1.85, 4.9), 4.0, 0.66) * 0.40;
+    // The warm triangle behind the gridded glass sits below the cool roof truss.
+    float depth = roof - h;
+    float atrium = floorZone(depth, 1.1, 10.9);
+    float edge = depth - 2.0 - abs(across) * 0.72;
+    float aa = max(0.12, pixel.y + 0.72 * pixel.x);
+    float skylight = smoothstep(-aa, aa, edge) * (1.0 - smoothstep(9.0, 10.2, depth));
+    float panes = (1.0 - skyLine(across / 2.05, 0.058))
+      * (1.0 - skyLine(depth / 2.4, 0.062));
+    accent += atrium * (1.0 - smoothstep(10.0, 10.6, abs(across)))
+      * panes * (neutral * 0.012 + warm * 0.118 * skylight);
     // Keep the structural ribs in shadow and avoid lighting horizontal plant decks.
     float ribs = max(skyLine(along / 2.05, 0.078), skyLine((h - roof) / 2.4, 0.062));
     float lantern = smoothstep(roof - 0.6, roof + 1.0, h)
@@ -205,22 +247,16 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
     roofLight = glow;
     accent += glow;
   } else if (profile == ${PROFILE_COCOON}.0) {
-    // Wrap the lattice around the tapered school tower. Its annex shares
-    // the same feature, so fade the pattern out below the classroom floors.
+    // The lattice is a separate mesh. Keep the classroom lights behind it
+    // and let the lower annex retain its ordinary windows.
     vec2 q = p.xz - vec2(-4982.5, -2175.0);
-    float angle = atan(q.y, q.x) * (18.0 / 6.2831853);
-    float lattice = max(skyLine(angle + h / 18.5, 0.036), skyLine(angle - h / 18.5, 0.036));
-    float tower = smoothstep(16.0, 30.0, h);
-    float glazing = (1.0 - 0.87 * lattice) * floorZone(h, 22.0, 193.0);
-    retain = mix(0.57, 0.08, tower) * (1.0 - 0.85 * lattice * tower);
-    float sector = floor(angle * 2.0);
+    float sector = floor(atan(q.y, q.x) * (36.0 / 6.2831853));
+    float glazing = floorZone(h, 22.0, 193.0);
+    retain = mix(0.57, 0.08, smoothstep(16.0, 30.0, h));
     float room = hash21(vec2(sector, floor(h / 4.15)));
     float occupied = mix(smoothstep(0.70, 0.83, room), 0.24, smoothstep(1.2, 5.0, pixel.y));
-    float strip = skyLine(h / 4.15, 0.25);
+    float strip = skyLine(h / 4.15, 0.25) * (1.0 - 0.83 * skyLine(along / 1.65, 0.07));
     accent += neutral * (0.010 + 0.17 * occupied * strip) * glazing;
-    accent += vec3(0.66, 0.75, 0.89) * tower * lattice
-      * (0.045 + 0.052 * max(0.0, dot(n.xz, vec2(0.72, 0.68))));
-    reflection *= 1.0 - lattice * tower * uLights * 0.72;
   } else if (profile == ${PROFILE_SCRAMBLE}.0) {
     // East tower: commercial podium, offices, indoor gallery and open deck.
     float shops = floorZone(h, 4.0, 72.0);
@@ -228,30 +264,31 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
     accent += warm * shops * roomBank(pos, pixel, vec2(2.25, 5.0), 4.0, 0.59) * 0.34;
     float gallery = floorZone(h, 215.0, 222.0);
     accent += neutral * gallery * (0.024 + 0.34 * roomBank(pos, pixel, vec2(2.1, 5.6), 5.0, 0.59));
-    // Low guide lights along the edge, leaving the centre of the roof dark.
-    vec2 q = p.xz - vec2(-4503.5, 1509.5);
-    float radius = length(q);
-    float edge = exp(-abs(radius - 32.0) * 0.62);
-    float deck = floorZone(h, 223.7, 228.5);
-    vec3 guides = vec3(0.29, 0.56, 0.85) * deck * edge * (0.07 + 0.13 * skyLine(along / 3.0, 0.14));
-    accent += guides;
-    roofLight = guides * max(0.0, n.y);
+    // Warm light spilling across the walking surface below the raised lawn.
+    roofLight = warm * (0.035 * floorZone(h, 224.8, 225.4) + 0.012 * floorZone(h, 227.6, 229.2));
   } else if (profile == ${PROFILE_SOMPO}.0) {
     // Project onto the fixed building axes. The outward flare below 78 m
     // changes the normal, but the rows on each long face stay aligned.
     vec2 q = p.xz - vec2(-5057.7, -2296.6);
     vec2 across = vec2(0.943, 0.333);
     float broad = abs(dot(n.xz, across));
-    float run = broad > 0.7 ? dot(q, vec2(-0.333, 0.943)) : dot(q, across);
+    float run = dot(q, vec2(-0.333, 0.943));
+    float crossAxis = dot(q, across);
+    // The two projecting service cores have solid white cheeks and a dark
+    // central strip. Only the broad, ribbed faces carry office windows.
+    float front = smoothstep(0.7, 0.9, broad) * smoothstep(12.0, 14.0, abs(crossAxis));
+    float core = smoothstep(31.0, 33.0, abs(run));
+    float slit = 1.0 - smoothstep(1.8, 2.2, abs(crossAxis + (run > 0.0 ? 1.5 : 0.6)));
     vec2 footprint = vec2(max(fwidth(run), 0.06), pixel.y);
     float skirt = 1.0 - smoothstep(21.0, 78.0, h);
-    float offices = floorZone(h, 22.0, 192.5);
+    float offices = front * floorZone(h, 22.0, 192.5);
     float pier = skyLine(run / 3.2, 0.10) * offices;
-    retain = 0.035 + 0.11 * floorZone(h, 2.0, 20.0);
+    retain = 0.035 * front + 0.11 * floorZone(h, 2.0, 20.0);
     accent += neutral * offices * (1.0 - pier) * (0.32 - 0.12 * skirt)
       * roomBank(vec2(run, h), footprint, vec2(1.6, 4.1), 4.0, 0.39);
     accent += vec3(0.012, 0.015, 0.019) * (pier + 0.42 * skirt * wall);
-    reflection *= 1.0 - 0.47 * skirt * uLights;
+    accent += neutral * 0.036 * core * (1.0 - slit);
+    reflection *= 1.0 - (0.47 * skirt + 0.46 * core) * uLights;
   } else if (profile == ${PROFILE_NOMURA}.0) {
     // The top two dining floors sit just below the plant enclosure.
     float offices = floorZone(h, 20.0, 194.0);
@@ -313,7 +350,8 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
     float station = smoothstep(0.18, 0.86, -n.x);
     float shops = floorZone(h, 3.0, 43.0);
     float foyer = floorZone(h, 54.0, 61.0) * station;
-    float offices = floorZone(h, 86.0, 173.0);
+    float transfer = floorZone(h, 86.0, 98.5);
+    float offices = floorZone(h, 99.5, 173.0);
     retain = 0.045 + 0.27 * shops + 0.38 * offices;
     float theatre = floorZone(h, 44.0, 85.0);
     skyGain = 0.57 + 0.37 * theatre;
@@ -322,6 +360,8 @@ void landmarkLight(float profile, vec3 p, vec3 n, float height, float wall,
     accent += mix(warm, neutral, 0.25) * shops * (0.23 + 0.12 * station)
       * roomBank(pos, pixel, vec2(2.25, 4.8), 4.0, 0.55);
     accent += warm * foyer * (0.022 + 0.36 * roomBank(pos, pixel, vec2(2.5, 6.0), 5.0, 0.67));
+    // Recessed glazing behind the open frame below the office shaft.
+    accent += neutral * transfer * (0.009 + 0.065 * station * skyLine(h / 4.3, 0.18));
     accent += neutral * offices * 0.29 * roomBank(pos, pixel, vec2(1.8, 4.36), 5.0, 0.46);
   } else if (profile == ${PROFILE_MARU}.0 || profile == ${PROFILE_SHIN_MARU}.0) {
     // Matching stone podiums facing Tokyo Station. Only Marunouchi Building

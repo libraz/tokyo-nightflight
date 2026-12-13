@@ -131,3 +131,29 @@ test('facade UVs mark the rear seam and preserve local fascia and canopy ranges'
   );
   geometry.dispose();
 });
+
+test('seven projecting gate canopies face up and shelter two posts each', () => {
+  const geometry = createDomeGeometry();
+  const mesh = new THREE.Mesh(geometry);
+  const { position, uv, aPart } = geometry.attributes;
+  const posts = new Set<number>();
+  for (let i = 0; i < position.count; i++) {
+    if (aPart.getX(i) !== DOME_TRIM || position.getY(i) !== 0) continue;
+    const u = uv.getX(i);
+    if (posts.has(u)) continue;
+    posts.add(u);
+    // The canopy must cover the outer face of each post beyond the continuous eave.
+    const origin = new THREE.Vector3().fromBufferAttribute(position, i);
+    origin.y = 9;
+    const hit = new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0)).intersectObject(mesh)[0];
+    assert.ok(hit?.face && hit.face.normal.y > 0.95);
+    assert.equal(aPart.getX(hit.face.a), DOME_TRIM);
+    assert.ok(hit.point.y > 6.4 && hit.point.y < 7);
+  }
+  assert.equal(posts.size, 14);
+  for (let gate = -3; gate <= 3; gate++) {
+    const offsets = [...posts].map((u) => u - gate * 32.8).filter((d) => Math.abs(d) < 6);
+    assert.ok(offsets.some((d) => d < -4) && offsets.some((d) => d > 4));
+  }
+  geometry.dispose();
+});

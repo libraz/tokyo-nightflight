@@ -16,6 +16,24 @@ export function buildSkytreeMast(
   topY: number,
   seed: number,
 ): THREE.BufferGeometry {
+  return buildSkytreeGeometry(groundY, topY, seed, false);
+}
+
+/** Builds the gain tower with the observation deck and spiral gallery in one mesh. */
+export function buildSkytreeDetails(
+  groundY: number,
+  topY: number,
+  seed: number,
+): THREE.BufferGeometry {
+  return buildSkytreeGeometry(groundY, topY, seed, true);
+}
+
+function buildSkytreeGeometry(
+  groundY: number,
+  topY: number,
+  seed: number,
+  details: boolean,
+): THREE.BufferGeometry {
   if (![groundY, topY, seed].every(Number.isFinite) || topY < 630.9) {
     throw new RangeError('Skytree mast requires finite metadata and a top above 630.9 m');
   }
@@ -120,6 +138,12 @@ export function buildSkytreeMast(
     }
   }
 
+  if (details) {
+    addObservationEaves();
+    addSpiralGallery();
+    addServiceColumn();
+  }
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
@@ -165,5 +189,122 @@ export function buildSkytreeMast(
   function normalize(a: Point): Point {
     const length = Math.hypot(...a);
     return [a[0] / length, a[1] / length, a[2] / length];
+  }
+
+  function polar(angle: number, radius: number, y: number): Point {
+    return [CENTER_X + Math.cos(angle) * radius, y, CENTER_Z + Math.sin(angle) * radius];
+  }
+
+  function addClosedBand(
+    start: number,
+    end: number,
+    segments: number,
+    innerRadius: number,
+    outerRadius: number,
+    lower: (angle: number) => number,
+    upper: (angle: number) => number,
+    closeEnds: boolean,
+  ): void {
+    for (let i = 0; i < segments; i++) {
+      const a = start + ((end - start) * i) / segments;
+      const b = start + ((end - start) * (i + 1)) / segments;
+      const lowA = lower(a);
+      const lowB = lower(b);
+      const highA = upper(a);
+      const highB = upper(b);
+      const middle = (a + b) * 0.5;
+      const radial: Point = [Math.cos(middle), 0, Math.sin(middle)];
+      const inward: Point = [-radial[0], 0, -radial[2]];
+      quad(
+        polar(a, outerRadius, lowA),
+        polar(b, outerRadius, lowB),
+        polar(b, outerRadius, highB),
+        polar(a, outerRadius, highA),
+        radial,
+      );
+      quad(
+        polar(a, innerRadius, lowA),
+        polar(a, innerRadius, highA),
+        polar(b, innerRadius, highB),
+        polar(b, innerRadius, lowB),
+        inward,
+      );
+      quad(
+        polar(a, innerRadius, lowA),
+        polar(b, innerRadius, lowB),
+        polar(b, outerRadius, lowB),
+        polar(a, outerRadius, lowA),
+        [0, -1, 0],
+      );
+      quad(
+        polar(a, innerRadius, highA),
+        polar(a, outerRadius, highA),
+        polar(b, outerRadius, highB),
+        polar(b, innerRadius, highB),
+        [0, 1, 0],
+      );
+    }
+    if (closeEnds) {
+      for (const angle of [start, end]) {
+        const low = lower(angle);
+        const high = upper(angle);
+        const tangent: Point = [-Math.sin(angle), 0, Math.cos(angle)];
+        const expected: Point = angle === start ? [-tangent[0], 0, -tangent[2]] : tangent;
+        quad(
+          polar(angle, innerRadius, low),
+          polar(angle, outerRadius, low),
+          polar(angle, outerRadius, high),
+          polar(angle, innerRadius, high),
+          expected,
+        );
+      }
+    }
+  }
+
+  function addObservationEaves(): void {
+    const segments = 96;
+    for (const y of [354, 359, 364]) {
+      const shell = 18.3 + (y - 351) * 0.451;
+      addClosedBand(
+        0,
+        2 * Math.PI,
+        segments,
+        shell - 0.7,
+        shell + 0.85,
+        () => y - 0.16,
+        () => y + 0.16,
+        false,
+      );
+    }
+  }
+
+  function addSpiralGallery(): void {
+    const segments = 96;
+    const start = 0.09;
+    const end = 2 * Math.PI - 0.09;
+    const floor = (angle: number) => 459 + (4.8 * angle) / (2 * Math.PI);
+    addClosedBand(
+      start,
+      end,
+      segments,
+      10.7,
+      19.65,
+      (angle) => floor(angle) - 0.12,
+      (angle) => floor(angle) + 2.25,
+      true,
+    );
+  }
+
+  function addServiceColumn(): void {
+    addClosedBand(
+      -0.092,
+      0.092,
+      8,
+      10.7,
+      19.5,
+      () => 458.8,
+      () => 466.1,
+      true,
+    );
   }
 }

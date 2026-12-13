@@ -1,6 +1,6 @@
 import { DOCOMO } from './city-features.ts';
 
-/** Night finishes for the NTT Docomo Yoyogi Building. The colour programmes
+/** Facade and night lighting for the NTT Docomo Yoyogi Building. The colour programmes
  * follow Panasonic's installation photos. Dates and fades are approximations.
  * https://www2.panasonic.biz/jp/lighting/control/enshutsu/cases/062ntt_docomo_yoyogi.html
  */
@@ -10,10 +10,11 @@ uniform float uTokyoSeconds;
 float docomoHand(vec2 p, float angle, float reach, float width, float pixel) {
   vec2 axis = vec2(sin(angle), cos(angle));
   float d = length(p - axis * clamp(dot(p, axis), -0.55, reach));
-  return skyBand(d, width, pixel);
+  float taper = smoothstep(0.0, reach, dot(p, axis));
+  return skyBand(d, width * (1.2 - 0.45 * taper), pixel);
 }
 
-float docomoClock(vec2 p, float pixel, float seconds) {
+float docomoClock(vec2 p, float pixel, float seconds, inout vec3 albedo) {
   // Looking south from Shinjuku, west is to the viewer's right.
   float angle = atan(p.x, p.y + 0.0001);
   float sector = floor(angle * 1.9098593 + 0.5) * 0.5235988;
@@ -23,8 +24,19 @@ float docomoClock(vec2 p, float pixel, float seconds) {
   float minute = seconds * 0.00174532925;
   float hands = max(docomoHand(p, minute, 5.85, 0.18, pixel),
                     docomoHand(p, minute / 12.0, 4.1, 0.26, pixel));
-  float glow = exp(-abs(length(p) - 6.7) * 0.95);
-  return 0.62 * max(ticks, hands) + 0.012 * glow;
+  float radius = length(p);
+  float detail = 1.0 - smoothstep(0.28, 0.88, pixel);
+  // Angular distance to the nearest minute tick, converted to metres at the rim.
+  float minuteOffset = (fract(angle * 9.549297 + 0.5) - 0.5) * 0.72;
+  float minutes = skyBand(minuteOffset, 0.057, pixel) * skyBand(radius - 7.02, 0.31, pixel);
+  float bezel = skyBand(radius - 7.89, 0.12, pixel) + 0.52 * skyBand(radius - 7.58, 0.045, pixel);
+  float pin = skyBand(radius, 0.43, pixel);
+  float marks = max(ticks, max(hands, pin));
+  albedo = mix(albedo, vec3(0.014, 0.024, 0.043), skyBand(radius, 7.83, pixel));
+  albedo = mix(albedo, vec3(0.47, 0.54, 0.61), max(minutes, bezel) * detail);
+  albedo = mix(albedo, vec3(0.89, 0.91, 0.94), marks);
+  float glow = exp(-abs(radius - 6.7) * 0.95);
+  return 0.62 * marks + 0.012 * glow + detail * (0.15 * minutes + 0.05 * bezel);
 }
 
 vec3 docomoFlood(float h, float across, float seconds) {
@@ -49,7 +61,7 @@ vec3 docomoFlood(float h, float across, float seconds) {
   return mix(tint, mix(blue, ice, wave), 0.62 * show);
 }
 
-vec3 docomoLight(vec3 p, vec3 n, float wall) {
+vec3 docomoLight(vec3 p, vec3 n, float wall, float offices, inout vec3 albedo) {
   vec2 offset = p.xz - vec2(${DOCOMO.x.toFixed(2)}, ${DOCOMO.z.toFixed(2)});
   vec2 east = vec2(0.9779, -0.209);
   vec2 south = vec2(-east.y, east.x);
@@ -71,9 +83,23 @@ vec3 docomoLight(vec3 p, vec3 n, float wall) {
   float panel = (0.45 + 0.55 * cos(across * 0.74)) * (1.0 - seam);
   light += vec3(0.004, 0.008, 0.016) * (0.34 + panel) * face
     * (1.0 - smoothstep(162.0, 173.5, h));
+  // Keep the office glass below the equipment levels. On photographed
+  // tiles retain the broad shadows of the atlas beneath the panel joints.
+  float course = skyLine((h - 148.6) / 1.5, 0.018);
+  vec3 stone = vec3(0.42, 0.43, 0.45) * (0.88 + 0.12 * panel - 0.24 * seam - 0.19 * course);
+#ifdef USE_PHOTO
+  stone = mix(stone, albedo, 0.42);
+#endif
+  albedo = mix(albedo, mix(vec3(0.19, 0.20, 0.22), stone, wall), 1.0 - offices);
   // Centre the 15 m dial on the projecting north panel above the 148.6 m ledge.
   if (q.y < -17.5 && dot(n.xz, south) < -0.85 && abs(h - 159.0) < 12.0) {
-    light += vec3(0.58, 0.78, 1.0) * docomoClock(vec2(0.2 - q.x, h - 159.0), pixel, seconds);
+    vec2 dial = vec2(0.2 - q.x, h - 159.0);
+    float frame = max(abs(dial.x), abs(dial.y - 1.0));
+    float trim = skyBand(frame - 10.1, 0.16, pixel);
+    vec3 backing = vec3(0.047, 0.064, 0.087) * (1.0 - 0.55 * seam) + 0.24 * trim;
+    albedo = mix(albedo, backing, skyBand(frame, 10.35, pixel));
+    float clockLight = docomoClock(dial, pixel, seconds, albedo);
+    light += vec3(0.58, 0.78, 1.0) * (clockLight + 0.014 * trim);
   }
   if (h >= 173.45 && h < 218.2) {
     float base = h < 188.55 ? 173.5 : (h < 203.55 ? 188.55 : 203.55);
@@ -96,6 +122,9 @@ vec3 docomoLight(vec3 p, vec3 n, float wall) {
     float shade = smoothstep(0.0, 1.7, rise) * (1.0 - smoothstep(12.4, 15.0, rise));
     shade *= 1.0 - 0.79 * smoothstep(r - 1.8, r, abs(across));
     float joint = skyBand(abs(x) - 0.5, 0.025, max(0.01, footprint));
+    // Recessed joints and a shadow line above each stone ledge.
+    float sill = skyBand(rise - 0.42, 0.40, max(fwidth(h), 0.01));
+    albedo *= 1.0 - wall * (0.44 * joint + 0.33 * sill);
     vec3 tint = docomoFlood(h, across, seconds);
     // Some neutral light remains on the panel at the centre of each pool.
     light += (tint * wash + mix(tint, vec3(0.72, 0.80, 0.91), 0.16) * pool)
@@ -112,6 +141,8 @@ vec3 docomoLight(vec3 p, vec3 n, float wall) {
     steel = mix(steel, 0.20, smoothstep(0.24, 0.85, width));
     float white = step(0.5, fract((y - 4.5) / 9.0));
     vec3 paint = mix(vec3(0.58, 0.022, 0.012), vec3(0.34, 0.29, 0.27), white);
+    vec3 enamel = mix(vec3(0.72, 0.069, 0.038), vec3(0.78, 0.79, 0.78), white);
+    albedo = mix(vec3(0.038, 0.055, 0.078), enamel, steel);
     float falloff = (0.18 + 0.82 * exp(-y / 10.0)) * face;
     light += paint * (0.036 + 0.36 * steel) * falloff;
     light += vec3(0.32, 0.23, 0.21) * exp(-pow(abs(y - 2.0) / 1.25, 2.0)) * (0.3 + steel);

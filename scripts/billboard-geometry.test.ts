@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildBillboardGeometry } from '../src/billboard-geometry.ts';
+import { neonSites } from '../src/neon-sites.ts';
 
 interface PanelResult {
   banner: number;
@@ -92,4 +93,60 @@ test('curved screens fit the wall with both edges of each image intact', () => {
     assert.equal(panels.length, count);
     for (const panel of panels) assertPanel(panel, { banner: 0, width, bottom, height });
   }
+});
+
+test('each shopfront fits its host wall and uses artwork from its own district', () => {
+  const styles = { kabukicho: [4, 5, 6, 7], akihabara: [8, 9, 10], shibuya: [11, 12, 13] };
+  const hosts = new Set<string>();
+  for (const { building, district, path, bottom, height } of neonSites) {
+    assert.ok(!hosts.has(building));
+    hosts.add(building);
+    const geometry = buildBillboardGeometry(new Map([[`gml:${building}`, {}]]));
+    assert.ok(geometry);
+    const { position, aBanner, aAspect } = geometry.attributes;
+    const [[x, z], [endX, endZ]] = path;
+    const dx = endX - x,
+      dz = endZ - z;
+    const length = Math.hypot(dx, dz);
+    for (let i = 0; i < position.count; i++) {
+      const px = position.getX(i) - x,
+        pz = position.getZ(i) - z;
+      const along = (dx * px + dz * pz) / length;
+      const outward = (dx * pz - dz * px) / length;
+      assert.ok(along >= -0.001 && along <= length + 0.001);
+      assert.ok(outward >= -0.001 && outward < 1.6);
+      assert.ok(position.getY(i) >= bottom && position.getY(i) <= bottom + height + 0.001);
+      assert.ok(styles[district].includes(aBanner.getX(i)));
+      assert.ok(aAspect.getX(i) > 0);
+    }
+  }
+});
+
+test('projecting signs have opposite winding and readable type on both faces', () => {
+  const geometry = buildBillboardGeometry(
+    new Map(neonSites.map(({ building }) => [`gml:${building}`, {}])),
+  );
+  assert.ok(geometry?.index);
+  const { position, uv } = geometry.attributes;
+  const point = (i: number) => [position.getX(i), position.getY(i), position.getZ(i)];
+  let pairs = 0;
+  for (let i = 0; i < geometry.index.count; i += 6) {
+    const a: number = geometry.index.getX(i);
+    const b: number = geometry.index.getX(i + 1);
+    // The second face starts at the opposite end of the first face.
+    if (i + 6 >= geometry.index.count) break;
+    const back: number = geometry.index.getX(i + 6);
+    if (position.getX(back) !== position.getX(b) || position.getZ(back) !== position.getZ(b))
+      continue;
+    const other: number = geometry.index.getX(i + 7);
+    assert.deepEqual(point(back), point(b));
+    assert.deepEqual(point(other), point(a));
+    assert.equal(uv.getX(a), 0);
+    assert.equal(uv.getX(back), 0);
+    assert.equal(uv.getX(b), 1);
+    assert.equal(uv.getX(other), 1);
+    pairs++;
+    i += 6;
+  }
+  assert.ok(pairs > 0);
 });

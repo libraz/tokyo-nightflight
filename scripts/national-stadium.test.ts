@@ -37,7 +37,8 @@ test('roof opening, field, seating and canopy are visible in the bowl', () => {
   assert.equal(geometry.getAttribute('aPart').getX(seats.face.a), Surface.Seats);
   assert.ok(seats.point.y > 2 && seats.point.y < 30);
 
-  const roof = castDown(mesh, 90, 0);
+  // Sample the sheet beside the centre rib.
+  const roof = castDown(mesh, 90, 1);
   assert.ok(roof?.face);
   assert.equal(geometry.getAttribute('aPart').getX(roof.face.a), Surface.Roof);
   assert.ok(roof.face.normal.y > 0.9, 'roof triangles face up');
@@ -70,5 +71,54 @@ test('each indexed surface has valid, nonzero triangles', () => {
   assert.ok(
     surfaces.has(Surface.Field) && surfaces.has(Surface.Seats) && surfaces.has(Surface.Roof),
   );
+  geometry.dispose();
+});
+
+test('roof ribs follow radial seams and leave the central opening clear', () => {
+  const geometry = stadiumGeometry();
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute;
+  const part = geometry.getAttribute('aPart') as THREE.BufferAttribute;
+  const ribCenters = new Set<number>();
+  for (let i = 0; i < position.count; i++) {
+    assert.ok(Number.isFinite(uv.getX(i) + uv.getY(i)));
+    if (part.getX(i) !== Surface.Roof) continue;
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const radius = Math.hypot(x, Math.max(0, Math.abs(z) - 34.8));
+    if (radius < 57 || radius > 110) continue;
+    const roofHeight = 46.6 + ((111 - radius) / 57.5) * 0.6;
+    if (y - roofHeight > 0.1) ribCenters.add(Math.round(uv.getX(i) * 240));
+  }
+  assert.equal(ribCenters.size, 120);
+  assert.ok([...ribCenters].every((station) => station % 2 === 0));
+  assert.ok(geometry.boundingBox && geometry.boundingBox.max.y < 48);
+  const mesh = new THREE.Mesh(geometry);
+  for (const [x, z] of [
+    [90, 0],
+    [0, 124.8],
+  ]) {
+    const hit = castDown(mesh, x, z);
+    assert.ok(hit?.face && hit.face.normal.y > 0);
+    assert.ok(hit.point.y > 46.95, 'the ridge projects above both straight and curved sections');
+  }
+  geometry.dispose();
+});
+
+test('the inner roof edge has a raised coping above the roof surface', () => {
+  const geometry = stadiumGeometry();
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const part = geometry.getAttribute('aPart') as THREE.BufferAttribute;
+  let copingVertices = 0;
+  for (let i = 0; i < position.count; i++) {
+    if (part.getX(i) !== Surface.Roof) continue;
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const radius = Math.hypot(x, Math.max(0, Math.abs(z) - 34.8));
+    if (radius > 53 && radius < 56 && y > 47.4) copingVertices++;
+  }
+  assert.ok(copingVertices > 400, 'raised coping encloses the roof opening');
   geometry.dispose();
 });

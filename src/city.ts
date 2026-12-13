@@ -5,16 +5,21 @@
  * derived from its batch ids. The shader subtracts the ground height so buildings stand on
  * the flat y = 0 plane the roads use, and draws procedural lit windows from the rest.
  * Bridges keep their true elevation, which is already sea-level based.
- * Tall buildings also get red obstruction lights as a child `Points` of the tile scene.
+ * Rooftop warning lights from visible tiles share a batched point draw.
  */
 import { TilesRenderer, WGS84_ELLIPSOID } from '3d-tiles-renderer';
-import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
+import { GLTFExtensionsPlugin, UpdateOnChangePlugin } from '3d-tiles-renderer/plugins';
 import * as THREE from 'three';
 import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { BeaconBatch } from './beacon-batch.ts';
 import { buildBillboardGeometry } from './billboard-geometry.ts';
 import { createBillboardMaterial } from './billboard-material.ts';
 import {
   BUILDING_PROFILES,
+  COCOON_GML_ID,
+  COMFORIA_GML_ID,
+  HIKARIE_GML_ID,
+  KABUKI_GML_ID,
   KIND_BRIDGE,
   KIND_CITY_HALL,
   KIND_OFFICE,
@@ -23,16 +28,37 @@ import {
   KIND_SKYTREE,
   LANDMARK_RADIUS,
   LANDMARKS,
+  PARK_TOWER_GML_ID,
   PROFILE_STRIDE,
+  SCRAMBLE_GML_ID,
   SKYTREE,
+  SOMPO_GML_ID,
   USAGE_KIND,
 } from './city-features.ts';
 import { beaconFragment, beaconVertex, buildingFragment, buildingVertex } from './city-shaders.ts';
+import { buildCocoonDetails } from './cocoon-tower.ts';
+import { buildComforiaDetails } from './comforia.ts';
 import { BRIDGE_TILESETS, BUILDING_TILESETS, TEXTURED_TILESETS } from './datasets.ts';
 import type { SharedUniforms } from './environment.ts';
 import { GEOID_HEIGHT, ORIGIN_LAT, ORIGIN_LON } from './geo.ts';
-import { buildSkytreeMast } from './skytree-mast.ts';
-import { cullUnlitBeacons } from './visibility.ts';
+import { buildHikarieDetails } from './hikarie.ts';
+import { buildKabukichoDetails } from './kabukicho-tower.ts';
+import { createDetailMaterial } from './landmark-detail-material.ts';
+import { buildShibuyaSkyDetails } from './shibuya-sky.ts';
+import { buildParkTowerDetails } from './shinjuku-park-tower.ts';
+import { buildSkytreeDetails } from './skytree-mast.ts';
+import { buildSompoDetails } from './sompo.ts';
+
+// Detail meshes follow their host tile through visibility changes and eviction.
+const LANDMARK_DETAILS = [
+  [`gml:${HIKARIE_GML_ID}`, 'Hikarie frames', buildHikarieDetails],
+  [`gml:${SOMPO_GML_ID}`, 'Sompo headquarters ribs', buildSompoDetails],
+  [`gml:${COCOON_GML_ID}`, 'Cocoon Tower lattice', buildCocoonDetails],
+  [`gml:${SCRAMBLE_GML_ID}`, 'Shibuya Sky deck', buildShibuyaSkyDetails],
+  [`gml:${COMFORIA_GML_ID}`, 'Comforia balconies and pool', buildComforiaDetails],
+  [`gml:${KABUKI_GML_ID}`, 'Tokyu Kabukicho Tower fins', buildKabukichoDetails],
+  [`gml:${PARK_TOWER_GML_ID}`, 'Shinjuku Park Tower roofs', buildParkTowerDetails],
+] as const;
 
 const UNKNOWN_TOWER_HEIGHT = 45;
 
@@ -68,6 +94,23 @@ const skipMaterials = {
 const MAX_ATLAS_SIDE = 512;
 /** Walls are seen at a slant far more often than face on. */
 const ATLAS_ANISOTROPY = 8;
+
+/** Drop attributes unused by the night shader and store small tile indices as 16 bit. */
+export function optimizeBuildingGeometry(geometry: THREE.BufferGeometry, hasPhotos: boolean): void {
+  const index = geometry.getIndex();
+  const position = geometry.getAttribute('position');
+  // WebGL reserves 0xffff for primitive restart. The last usable index is 0xfffe.
+  if (index?.array instanceof Uint32Array && position.count <= 0xffff) {
+    const compact = new THREE.Uint16BufferAttribute(index.array, index.itemSize);
+    compact.setUsage(index.usage);
+    geometry.setIndex(compact);
+  }
+
+  geometry.deleteAttribute('color');
+  geometry.deleteAttribute('uv1');
+  geometry.deleteAttribute('tangent');
+  if (!hasPhotos) geometry.deleteAttribute('uv');
+}
 
 /** glTF loader plugin: filters atlases for slanted views and shrinks oversized ones before the tile's memory is counted. */
 const shrinkAtlases = {
@@ -196,6 +239,8 @@ export class City {
   private readonly buildingMaterial: THREE.ShaderMaterial;
   private readonly ordinaryBuildingMaterial: THREE.ShaderMaterial;
   private readonly beaconMaterial: THREE.ShaderMaterial;
+  private readonly beacons: BeaconBatch;
+  private detailMaterial?: THREE.ShaderMaterial;
   private readonly billboardMaterial: THREE.ShaderMaterial;
   private readonly tileExtras = new WeakMap<THREE.Object3D, THREE.BufferGeometry[]>();
   /** Centre of each loaded tile in the local frame. */
@@ -227,6 +272,8 @@ export class City {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    this.beacons = new BeaconBatch(this.beaconMaterial, uniforms.uTime, uniforms.uLights);
+    this.group.add(this.beacons.points);
 
     // ECEF -> local frame with x = east, y = up, z = south.
     const DEG = Math.PI / 180;
@@ -247,6 +294,7 @@ export class City {
     ];
     for (const { url, bridge, textured } of sources) {
       const tiles = new TilesRenderer(url);
+      tiles.registerPlugin(new UpdateOnChangePlugin());
       tiles.registerPlugin(
         new GLTFExtensionsPlugin({
           dracoLoader: draco,
@@ -263,9 +311,12 @@ export class City {
       tiles.addEventListener('dispose-model', (event) => this.onDisposeModel(event.scene));
       tiles.addEventListener('load-error', (event) => {
         if (event.tile === null) this.failedRoots.add(tiles);
+        // A failed child can unblock its siblings even while the camera is stationary.
+        else tiles.dispatchEvent({ type: 'needs-update' });
       });
-      tiles.addEventListener('tile-visibility-change', () => {
+      tiles.addEventListener('tile-visibility-change', (event) => {
         this.visibilityRevision += 1;
+        this.beacons.setVisible(event.scene, event.visible);
       });
       this.frame.decompose(tiles.group.position, tiles.group.quaternion, tiles.group.scale);
       this.group.add(tiles.group);
@@ -480,6 +531,13 @@ export class City {
       else this.tileExtras.set(scene, [object.geometry]);
     };
     if (!bridge) {
+      for (const [key, name, build] of LANDMARK_DETAILS) {
+        if (!features.has(key)) continue;
+        this.detailMaterial ??= createDetailMaterial(this.uniforms);
+        const details = new THREE.Mesh(build(), this.detailMaterial);
+        details.name = name;
+        attach(details);
+      }
       const panels = buildBillboardGeometry(features);
       if (panels) {
         const screens = new THREE.Mesh(panels, this.billboardMaterial);
@@ -493,10 +551,10 @@ export class City {
     const hasPhotos = meshes.some(({ mesh }) => (mesh.material as THREE.MeshStandardMaterial).map);
     for (const data of meshes) {
       const geometry = data.mesh.geometry;
+      optimizeBuildingGeometry(geometry, hasPhotos);
       this.decorate(geometry, data, bridge);
       geometry.deleteAttribute('_batchid');
       geometry.deleteAttribute('_feature_id_0');
-      if (!hasPhotos) geometry.deleteAttribute('uv');
       if (data.metadata) {
         data.metadata.dispose();
         data.mesh.userData.structuralMetadata = undefined;
@@ -508,12 +566,12 @@ export class City {
     for (const stats of features.values()) {
       if (hasSkytreeMast(stats)) {
         const groundY = stats.maxY - 634;
-        const mast = buildSkytreeMast(groundY, stats.maxY, stats.seed);
+        const details = buildSkytreeDetails(groundY, stats.maxY, stats.seed);
         // Match the shader's vertical offset when culling at the screen edge.
-        if (mast.boundingSphere) mast.boundingSphere.center.y -= groundY;
-        const gainTower = new THREE.Mesh(mast, this.buildingMaterial);
-        gainTower.name = 'Skytree gain tower';
-        attach(gainTower);
+        if (details.boundingSphere) details.boundingSphere.center.y -= groundY;
+        const tower = new THREE.Mesh(details, this.buildingMaterial);
+        tower.name = 'Skytree mast and observation decks';
+        attach(tower);
         beaconPositions.push(SKYTREE.x + 1.15, 634.45, SKYTREE.z + 2);
         beaconPhases.push(beaconPhase(stats.kind, stats.seed));
         continue;
@@ -536,14 +594,7 @@ export class City {
       }
     }
 
-    if (beaconPositions.length > 0) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(beaconPositions, 3));
-      geometry.setAttribute('aPhase', new THREE.Float32BufferAttribute(beaconPhases, 1));
-      const points = new THREE.Points(geometry, this.beaconMaterial);
-      cullUnlitBeacons(points, this.uniforms.uTime, this.uniforms.uLights);
-      attach(points);
-    }
+    this.beacons.set(scene, new Float32Array(beaconPositions), new Float32Array(beaconPhases));
 
     for (const data of meshes) {
       const mesh = data.mesh;
@@ -587,6 +638,7 @@ export class City {
   }
 
   private onDisposeModel(scene: THREE.Object3D): void {
+    this.beacons.remove(scene);
     const extras = this.tileExtras.get(scene);
     if (!extras) return;
     for (const geometry of extras) geometry.dispose();
