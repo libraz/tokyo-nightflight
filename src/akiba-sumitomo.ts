@@ -1,4 +1,5 @@
 import type { BufferGeometry } from 'three';
+import { paneLight } from './akiba-office.ts';
 import { curvedFront } from './frontage.ts';
 import { type Color, DetailGeometry } from './landmark-detail.ts';
 
@@ -21,14 +22,16 @@ const facades = outline
 const GLASS: Color = [0.105, 0.19, 0.29];
 const FRAME: Color = [0.68, 0.73, 0.76];
 const FRAME_DARK: Color = [0.25, 0.31, 0.37];
+const OFFICE_FRAME_NIGHT: Color = [0.012, 0.016, 0.02];
 const CORE: Color = [0.035, 0.055, 0.08];
 const UNLIT: Color = [0.008, 0.017, 0.034];
-const OFFICE_WARM: Color = [0.32, 0.23, 0.14];
-const OFFICE_COOL: Color = [0.16, 0.25, 0.38];
+const OFFICE_UNLIT: Color = [0.002, 0.0035, 0.007];
+const OFFICE_WARM: Color = [0.19, 0.145, 0.105];
+const OFFICE_COOL: Color = [0.115, 0.16, 0.21];
 const LOBBY_GLASS: Color = [0.065, 0.15, 0.22];
 const PILLAR: Color = [0.66, 0.7, 0.71];
-const LOBBY_GLOW: Color = [0.4, 0.245, 0.1];
-const LOBBY_LIGHT: Color = [0.9, 0.66, 0.34];
+const LOBBY_GLOW: Color = [0.135, 0.098, 0.061];
+const LOBBY_LIGHT: Color = [0.36, 0.26, 0.15];
 
 function facadePanel(
   geometry: DetailGeometry,
@@ -41,11 +44,13 @@ function facadePanel(
   d1: number,
   day: Color,
   night: Color,
+  topLight?: Color,
 ): void {
   geometry.quad(
     [front.at(s0, y0, d0), front.at(s1, y0, d0), front.at(s0, y1, d1), front.at(s1, y1, d1)],
     day,
     night,
+    topLight && [night, night, topLight, topLight],
   );
 }
 
@@ -66,7 +71,7 @@ function detailRail(
 function officeCurtainWall(geometry: DetailGeometry, front: Front, faceIndex: number): void {
   const left = 0.25;
   const right = front.length - 0.25;
-  facadePanel(geometry, front, left, right, 23.9, 103.7, 0.12, 0.12, CORE, UNLIT);
+  facadePanel(geometry, front, left, right, 23.9, 103.7, 0.12, 0.12, CORE, OFFICE_UNLIT);
 
   const floors = 18;
   const pitch = (103.55 - 24.1) / floors;
@@ -81,12 +86,15 @@ function officeCurtainWall(geometry: DetailGeometry, front: Front, faceIndex: nu
       const suite = Math.floor((bay + (floor % 3)) / 4);
       const seed = Math.sin((floor + 1) * 73.73 + suite * 19.17 + faceIndex * 41.3) * 43758.545;
       const chance = seed - Math.floor(seed);
-      const lit = chance < (floor > 15 ? 0.7 : 0.46);
-      const glow = lit ? (chance < 0.17 ? OFFICE_WARM : OFFICE_COOL) : UNLIT;
+      const lit = chance < (floor > 15 ? 0.4 : 0.34);
+      const glow = lit
+        ? paneLight(chance < 0.075 ? OFFICE_WARM : OFFICE_COOL, floor, bay, faceIndex)
+        : OFFICE_UNLIT;
       facadePanel(geometry, front, s0, s1, bottom, top, 0.28, 0.28, GLASS, glow);
 
       // Thin horizontal shadows divide the glazing into grouped office panes.
-      if (lit && (floor + bay + faceIndex) % 4 === 0) {
+      const hasShade = chance < (floor > 15 ? 0.7 : 0.46);
+      if (hasShade && (floor + bay + faceIndex) % 4 === 0) {
         facadePanel(
           geometry,
           front,
@@ -97,12 +105,22 @@ function officeCurtainWall(geometry: DetailGeometry, front: Front, faceIndex: nu
           0.32,
           0.32,
           FRAME_DARK,
-          UNLIT,
+          OFFICE_UNLIT,
         );
       }
     }
 
-    detailRail(geometry, front, left, right, bottom - 0.12, 0.32, 0.105, FRAME_DARK, UNLIT);
+    detailRail(
+      geometry,
+      front,
+      left,
+      right,
+      bottom - 0.12,
+      0.32,
+      0.105,
+      FRAME_DARK,
+      OFFICE_FRAME_NIGHT,
+    );
   }
 
   // Closely spaced vertical fins rise above the glass at the full height of the
@@ -119,7 +137,7 @@ function officeCurtainWall(geometry: DetailGeometry, front: Front, faceIndex: nu
       104.45,
       projection,
       FRAME,
-      [0.095, 0.125, 0.16],
+      [0.019, 0.025, 0.032],
     );
     for (const offset of [-0.13, 0.13]) {
       const x = s + offset;
@@ -131,13 +149,33 @@ function officeCurtainWall(geometry: DetailGeometry, front: Front, faceIndex: nu
           front.at(x, 104.45, projection),
         ],
         FRAME_DARK,
-        [0.04, 0.055, 0.075],
+        [0.008, 0.011, 0.015],
       );
     }
   }
 
-  detailRail(geometry, front, left - 0.1, right + 0.1, 23.75, 0.54, 0.32, FRAME, UNLIT);
-  detailRail(geometry, front, left - 0.1, right + 0.1, 103.95, 0.56, 0.38, FRAME, UNLIT);
+  detailRail(
+    geometry,
+    front,
+    left - 0.1,
+    right + 0.1,
+    23.75,
+    0.54,
+    0.32,
+    FRAME,
+    OFFICE_FRAME_NIGHT,
+  );
+  detailRail(
+    geometry,
+    front,
+    left - 0.1,
+    right + 0.1,
+    103.95,
+    0.56,
+    0.38,
+    FRAME,
+    OFFICE_FRAME_NIGHT,
+  );
 }
 
 function lobby(geometry: DetailGeometry, front: Front): void {
@@ -145,23 +183,26 @@ function lobby(geometry: DetailGeometry, front: Front): void {
   const right = front.length - 0.1;
   const count = Math.floor(front.length / 4.8);
   const width = (right - left) / count;
-  facadePanel(geometry, front, left, right, 2.15, 22.9, 0.12, 0.12, CORE, UNLIT);
+  // Cover the host windows all the way to the pavement.
+  front.panel(geometry, 0, front.length, 0, 23.9, 0.12, CORE, UNLIT);
 
   for (let bay = 0; bay < count; bay++) {
     const s0 = left + bay * width + 0.38;
     const s1 = left + (bay + 1) * width - 0.38;
+    // Lobby light falls off above the entrance doors.
     const mainEntry = Math.abs((s0 + s1) / 2 - front.length / 2) < 5;
     facadePanel(
       geometry,
       front,
       s0,
       s1,
-      2.25,
+      0.22,
       mainEntry ? 16.1 : 19.4,
       0.32,
       0.32,
       LOBBY_GLASS,
       bay % 3 === 1 ? UNLIT : LOBBY_GLOW,
+      bay % 3 === 1 ? UNLIT : [0.035, 0.028, 0.023],
     );
     if (mainEntry) {
       facadePanel(
@@ -169,12 +210,13 @@ function lobby(geometry: DetailGeometry, front: Front): void {
         front,
         s0 + 0.45,
         s1 - 0.45,
-        2.35,
+        0.1,
         15.8,
         0.39,
         0.39,
         [0.12, 0.2, 0.27],
-        [0.62, 0.37, 0.17],
+        [0.34, 0.245, 0.15],
+        [0.066, 0.049, 0.034],
       );
     }
 
@@ -183,30 +225,41 @@ function lobby(geometry: DetailGeometry, front: Front): void {
     }
     const columnS = left + bay * width + 0.09;
     geometry.beam(
-      front.at(columnS, 2.05, 0.86),
+      front.at(columnS, 0, 0.86),
       front.at(columnS, 21.55, 0.86),
       mainEntry ? 0.62 : 0.4,
       PILLAR,
-      [0.17, 0.13, 0.08],
+      [0.034, 0.029, 0.023],
     );
   }
 
-  detailRail(geometry, front, left, right, 22.65, 1.0, 0.6, FRAME, [0.25, 0.17, 0.08]);
+  detailRail(geometry, front, left, right, 22.65, 1.0, 0.6, FRAME, [0.042, 0.033, 0.023]);
   detailRail(geometry, front, left, right, 21.95, 0.82, 0.28, PILLAR, LOBBY_LIGHT);
-  detailRail(geometry, front, left, right, 2.0, 0.75, 0.26, FRAME_DARK, UNLIT);
+  detailRail(geometry, front, left, right, 0.14, 0.75, 0.26, FRAME_DARK, UNLIT);
 }
 
 function mechanicalCrown(geometry: DetailGeometry, front: Front): void {
   const inset = 2.25;
   const left = inset;
   const right = front.length - inset;
-  facadePanel(geometry, front, left, right, 103.8, 112.15, 0.33, 0.33, CORE, UNLIT);
-  detailRail(geometry, front, left, right, 103.9, 0.51, 0.34, FRAME_DARK, UNLIT);
-  detailRail(geometry, front, left, right, 112.0, 0.51, 0.35, FRAME, UNLIT);
+  facadePanel(geometry, front, left, right, 103.8, 112.15, 0.33, 0.33, CORE, OFFICE_UNLIT);
+  detailRail(geometry, front, left, right, 103.9, 0.51, 0.34, FRAME_DARK, OFFICE_UNLIT);
+  detailRail(geometry, front, left, right, 112.0, 0.51, 0.35, FRAME, OFFICE_FRAME_NIGHT);
   const divisions = Math.floor((right - left) / 1.7);
   for (let i = 0; i <= divisions; i++) {
     const s = left + ((right - left) * i) / divisions;
-    facadePanel(geometry, front, s - 0.09, s + 0.09, 104.2, 111.9, 0.57, 0.57, FRAME_DARK, UNLIT);
+    facadePanel(
+      geometry,
+      front,
+      s - 0.09,
+      s + 0.09,
+      104.2,
+      111.9,
+      0.57,
+      0.57,
+      FRAME_DARK,
+      OFFICE_UNLIT,
+    );
   }
 }
 
@@ -214,6 +267,18 @@ export function buildAkibaSumitomoDetails(): BufferGeometry {
   const geometry = new DetailGeometry();
   for (const [index, front] of facades.entries()) {
     lobby(geometry, front);
+    // Close the corner gaps, including the southwest chamfer.
+    const next = facades[(index + 1) % facades.length];
+    geometry.quad(
+      [
+        front.at(front.length, 0, 0.12),
+        next.at(0, 0, 0.12),
+        front.at(front.length, 23.9, 0.12),
+        next.at(0, 23.9, 0.12),
+      ],
+      CORE,
+      UNLIT,
+    );
     officeCurtainWall(geometry, front, index);
     mechanicalCrown(geometry, front);
   }

@@ -3,15 +3,15 @@ import { electronicsPoint as at } from './akiba-fronts.ts';
 import { type Color, DetailGeometry } from './landmark-detail.ts';
 
 const BLUE: Color = [0.045, 0.13, 0.27];
-const BLUE_NIGHT: Color = [0.011, 0.034, 0.083];
+const BLUE_NIGHT: Color = [0.005, 0.014, 0.036];
 const GLASS: Color = [0.12, 0.27, 0.39];
-const GLASS_NIGHT: Color = [0.019, 0.06, 0.11];
+const GLASS_NIGHT: Color = [0.009, 0.023, 0.04];
 const LIGHT_GLASS: Color = [0.28, 0.43, 0.49];
 const GLASS_LIT: Color = [0.31, 0.23, 0.14];
 const YELLOW: Color = [0.86, 0.58, 0.095];
 const YELLOW_NIGHT: Color = [0.43, 0.23, 0.018];
 const IVORY: Color = [0.68, 0.71, 0.65];
-const IVORY_NIGHT: Color = [0.058, 0.062, 0.052];
+const IVORY_NIGHT: Color = [0.027, 0.03, 0.028];
 const RED: Color = [0.65, 0.13, 0.095];
 const RED_NIGHT: Color = [0.12, 0.009, 0.006];
 const BLACK: Color = [0.023, 0.039, 0.058];

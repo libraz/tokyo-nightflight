@@ -1,4 +1,5 @@
 import type { BufferGeometry } from 'three';
+import { paneLight } from './akiba-office.ts';
 import { type Color, DetailGeometry, type Point } from './landmark-detail.ts';
 import { udxEast, udxNorth, udxSouth } from './udx.ts';
 
@@ -7,15 +8,15 @@ const SOUTH_WIDTH = Math.hypot(1875.69 - 1833.94, -3079.08 + 3082.8);
 const NORTH_WIDTH = Math.hypot(1889.84 - 1847.13, -3219.33 + 3221.89);
 
 const WALL: Color = [0.065, 0.09, 0.115];
-const WALL_NIGHT: Color = [0.012, 0.019, 0.03];
+const WALL_NIGHT: Color = [0.0025, 0.004, 0.006];
 const GLASS: Color = [0.14, 0.22, 0.28];
 const FRAME: Color = [0.42, 0.48, 0.51];
 const FRAME_SHADE: Color = [0.25, 0.3, 0.33];
-const FRAME_NIGHT: Color = [0.045, 0.062, 0.076];
-const OFFICE_WARM: Color = [0.28, 0.224, 0.165];
-const OFFICE_COOL: Color = [0.145, 0.224, 0.315];
+const FRAME_NIGHT: Color = [0.009, 0.012, 0.015];
+const OFFICE_WARM: Color = [0.17, 0.135, 0.1];
+const OFFICE_COOL: Color = [0.105, 0.15, 0.2];
 const CORE: Color = [0.045, 0.06, 0.071];
-const CORE_NIGHT: Color = [0.018, 0.028, 0.039];
+const CORE_NIGHT: Color = [0.0035, 0.0055, 0.0075];
 
 type Front = (s: number, y: number, d: number) => Point;
 
@@ -113,18 +114,27 @@ function buildWall(
       const suite = Math.floor((bay + (floor % 3)) / (shortEnd ? 4 : 6));
       const seed = Math.sin((floor + 1) * 51.7 + suite * 19.23 + variant * 73.4) * 43758.545;
       const level = seed - Math.floor(seed);
-      const lit = !core && level < (floor > 11 ? 0.79 : 0.58);
+      const lit = !core && level < (floor > 11 ? 0.4 : 0.34);
+      const hasBlinds = !core && level < (floor > 11 ? 0.79 : 0.58);
       const glow = lit
-        ? level < 0.16
-          ? OFFICE_WARM
-          : OFFICE_COOL
+        ? paneLight(level < 0.075 ? OFFICE_WARM : OFFICE_COOL, floor, bay, variant)
         : core
           ? CORE_NIGHT
           : WALL_NIGHT;
       quad(g, front, s0, s1, base, top, 0.2, GLASS, glow);
-      if (lit) {
+      if (hasBlinds) {
         const blind = (bay * 3 + floor * 7) % 13 === 0;
-        quad(g, front, s0, s1, base, base + (blind ? 1.68 : 0.43), 0.245, FRAME_SHADE, FRAME_NIGHT);
+        quad(
+          g,
+          front,
+          s0,
+          s1,
+          base,
+          base + (blind ? 1.68 : 0.43),
+          0.245,
+          FRAME_SHADE,
+          lit ? FRAME_NIGHT : WALL_NIGHT,
+        );
         quad(
           g,
           front,
@@ -134,7 +144,7 @@ function buildWall(
           top - 0.08,
           0.25,
           FRAME,
-          level < 0.16 ? [0.6, 0.45, 0.31] : [0.43, 0.57, 0.68],
+          lit ? (level < 0.075 ? [0.28, 0.2, 0.13] : [0.19, 0.24, 0.29]) : WALL_NIGHT,
         );
       }
     }

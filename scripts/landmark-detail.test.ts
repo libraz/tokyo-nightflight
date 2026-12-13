@@ -449,6 +449,45 @@ test('Central Road signs follow both corner walls and the projecting sign reads 
   }
 });
 
+test('Sumitomo Akihabara lobby columns reach the pavement on all four sides', () => {
+  const { position } = buildAkibaSumitomoDetails().attributes;
+  const feet = new THREE.Box3();
+  for (let i = 0; i < position.count; i += 4) {
+    if (position.getY(i) > 0.05 || Math.abs(position.getY(i + 2) - 21.55) > 0.01) continue;
+    feet.expandByPoint(new THREE.Vector3().fromBufferAttribute(position, i));
+  }
+  const span = feet.getSize(new THREE.Vector3());
+  assert.ok(span.x > 24 && span.z > 58);
+});
+
+test('Akihabara office floors have mostly dark panes and varied room lighting', () => {
+  for (const build of [
+    buildDaibiruDetails,
+    buildAkibaHulicDetails,
+    buildAkibaSumitomoDetails,
+    buildUdxTower,
+  ]) {
+    const { position, aNight } = build().attributes;
+    let panes = 0;
+    let dark = 0;
+    const warm = new Set<number>();
+    const cool = new Set<number>();
+    // Sample full-height window quads between the retail floors and crown.
+    for (let i = 0; i < position.count; i += 4) {
+      const bottom = position.getY(i);
+      const height = position.getY(i + 2) - bottom;
+      if (bottom < 32 || bottom > 94 || height < 2 || height > 4) continue;
+      panes++;
+      const red = aNight.getX(i);
+      const blue = aNight.getZ(i);
+      if (Math.max(red, blue) < 0.02) dark++;
+      else (red > blue ? warm : cool).add(Math.round(aNight.getY(i) * 100));
+    }
+    assert.ok(dark > panes * 0.5 && dark < panes * 0.85, build.name);
+    assert.ok(warm.size >= 4 && cool.size >= 4, build.name);
+  }
+});
+
 test('Akihabara towers stay on their blocks and follow the stepped roof heights', () => {
   // The host shader removes survey ground elevation before rendering.
   for (const [build, x0, x1, z0, z1, crown, limit] of [
