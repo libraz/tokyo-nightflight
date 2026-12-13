@@ -9,8 +9,9 @@
  * the surface class (0 uncovered, 1 lawn, 2 woodland, 3 footpath).
  * Ground coordinates are in units of `1 / SCALE` metres. A road is
  * `[class, level, x0, z0, x1, z1, ...]`, where level is the OSM layer of an elevated
- * motorway and 0 for everything else. Lines are stitched across tile and way boundaries so a
- * road or track is one long run.
+ * motorway and 0 for everything else. The optional `bridges` list records elevated roads
+ * and railways independently. Lines are stitched across tile and way boundaries so a road
+ * or track is one long run.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { VectorTile } from '@mapbox/vector-tile';
@@ -176,6 +177,7 @@ interface Line {
 }
 
 const lines: Line[] = [];
+const bridgeLines: Line[] = [];
 const waterPositions: number[] = [];
 const waterIndices: number[] = [];
 const platformPositions: number[] = [];
@@ -285,6 +287,19 @@ function stitch(input: Line[]): Line[] {
   return out;
 }
 
+function compareRecords(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
+function bridgeRecord({ cls, level, points }: Line): number[] {
+  const forward = [cls, level, ...points];
+  const reverse = [cls, level, ...reversed(points)];
+  return compareRecords(forward, reverse) <= 0 ? forward : reverse;
+}
+
 const jobs: [number, number][] = [];
 for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push([x, y]);
 
@@ -313,9 +328,16 @@ async function processTile(tx: number, ty: number): Promise<void> {
       let cls = ROAD_CLASS[String(properties.class)];
       if (cls === undefined || feature.type !== 2) continue;
       if (cls === FIRST_RAIL_CLASS && properties.service) cls = CLASS_SIDING;
-      // Only motorways are drawn elevated; everything else stays one run across bridges.
+      // Keep the existing motorway heights. Bridge polylines additionally preserve
+      // elevated non-motorway roads and railway approaches for the 3D renderer.
+      const layer = Number(properties.layer) || 0;
       const elevated = cls === 0 && properties.brunnel === 'bridge';
-      const level = elevated ? Math.max(1, Number(properties.layer) || 1) : 0;
+      const isBridge =
+        cls >= 1 &&
+        cls <= 5 &&
+        (properties.brunnel === 'bridge' || (cls >= FIRST_RAIL_CLASS && layer > 0));
+      const level = elevated ? Math.max(1, layer) : 0;
+      const bridgeLevel = isBridge ? Math.max(1, layer) : 0;
       for (const line of feature.loadGeometry()) {
         for (const run of clipLine(line, transport.extent)) {
           const points: number[] = [];
@@ -324,7 +346,10 @@ async function processTile(tx: number, ty: number): Promise<void> {
             const n = points.length;
             if (n === 0 || points[n - 2] !== x || points[n - 1] !== z) points.push(x, z);
           }
-          if (points.length >= 4) lines.push({ cls, level, points });
+          if (points.length >= 4) {
+            lines.push({ cls, level, points });
+            if (isBridge) bridgeLines.push({ cls, level: bridgeLevel, points });
+          }
         }
       }
     }
@@ -353,9 +378,13 @@ const parks = parkSamples();
 await writeFile(new URL('parks.json', OUT_FILE), JSON.stringify(parks));
 console.log(`trees ${parks.trees.length / 2}, path lights ${parks.lamps.length / 2}`);
 const roads = stitch(lines).map((line) => [line.cls, line.level, ...line.points]);
+const bridges = stitch(bridgeLines.sort((a, b) => compareRecords(bridgeRecord(a), bridgeRecord(b))))
+  .map(bridgeRecord)
+  .sort(compareRecords);
 const payload = {
   scale: SCALE,
   roads,
+  bridges,
   platforms: { positions: platformPositions, indices: platformIndices },
   water: { positions: waterPositions, indices: waterIndices },
 };

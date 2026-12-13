@@ -5,7 +5,7 @@ import { EXPRESS_PITCH, expressRun, expressTiming, TIMING_STEPS } from '../shink
 import { CLASS_RAIL, type GroundData } from './data.ts';
 import { localRun } from './local-runs.ts';
 import { PATH_GLSL, PATH_TEXTURE_WIDTH, type PathSpan } from './path-texture.ts';
-import { roadPoints } from './roads.ts';
+import { type Polyline, roadPoints } from './roads.ts';
 import { trainTiming } from './train-timing.ts';
 import { createTrainVisibility } from './train-visibility.ts';
 
@@ -339,8 +339,8 @@ void main() {
 class PathAtlas {
   private readonly samples: number[] = [];
 
-  add(road: number[], inv: number): PathSpan | null {
-    const { xs, ys, zs, along } = roadPoints(road, inv);
+  add(road: number[], inv: number, gradedPaths?: ReadonlyMap<number[], Polyline>): PathSpan | null {
+    const { xs, ys, zs, along } = gradedPaths?.get(road) ?? roadPoints(road, inv);
     if (xs.length < 2) return null;
     const length = along[along.length - 1];
     if (!(length > 0) || !Number.isFinite(length)) return null;
@@ -430,7 +430,11 @@ class TrainBatch {
 }
 
 /** Trains on the running lines: instanced cars, and the light they throw on the track. */
-export function buildTrains(data: GroundData, uniforms: SharedUniforms): THREE.Group {
+export function buildTrains(
+  data: GroundData,
+  uniforms: SharedUniforms,
+  gradedPaths?: ReadonlyMap<number[], Polyline>,
+): THREE.Group {
   const inv = 1 / data.scale;
   const atlas = new PathAtlas();
   const local = new TrainBatch();
@@ -439,7 +443,7 @@ export function buildTrains(data: GroundData, uniforms: SharedUniforms): THREE.G
 
   for (const road of data.roads) {
     if (road[0] !== CLASS_RAIL) continue;
-    const path = atlas.add(road, inv);
+    const path = atlas.add(road, inv, gradedPaths);
     if (!path || path.length < MIN_TRAIN_PATH) continue;
     const run = expressRun(road, data.scale);
     if (run) {

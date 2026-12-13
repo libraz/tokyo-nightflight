@@ -5,6 +5,8 @@ import { createDrawRangeCuller } from '../visibility.ts';
 import { CLASS_MOTORWAY, CLASS_RAIL, type GroundData, HEADER, ROAD_WIDTH } from './data.ts';
 import { junctions } from './junctions.ts';
 import { buildShibuyaCrossing } from './shibuya-crossing.ts';
+import { buildUnderpassLights } from './underpasses.ts';
+import { buildViaducts } from './viaducts.ts';
 
 const SCRAMBLE_X = -4657;
 const SCRAMBLE_Z = 1387.5;
@@ -20,7 +22,7 @@ const stationBends = new Map<number, readonly [number, number, number]>([
   [-4682, [1410, -4680, 1411]],
 ]);
 
-const ROAD_Y = 0.3;
+export const ROAD_Y = 0.3;
 
 /** Deck height of an elevated motorway on OSM layer `level`. */
 function deckHeight(level: number): number {
@@ -618,7 +620,7 @@ function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
 }
 
 /** Shared road-edge/lane offset at a polyline join. Tight bends use a bounded miter. */
-function miterOffset(
+export function miterOffset(
   path: Polyline,
   index: number,
   distance: number,
@@ -875,13 +877,15 @@ function buildRoadChunk(
 export function buildRoads(
   data: GroundData,
   uniforms: SharedUniforms,
-  motorways?: ReadonlyMap<number[], Polyline>,
+  gradedPaths?: ReadonlyMap<number[], Polyline>,
+  sharedNodes?: ReturnType<typeof junctions>,
 ): THREE.Group {
   const inv = 1 / data.scale;
   let hasShibuyaCrossing = false;
-  const nodes = junctions(data);
+  const nodes = sharedNodes ?? junctions(data);
   const chunks = new Map<string, RoadRange[]>();
   const bridgePaths: Polyline[] = [];
+  const allPaths: { path: Polyline; cls: number }[] = [];
   const appendRange = (key: string, range: RoadRange): void => {
     let chunk = chunks.get(key);
     if (!chunk) {
@@ -891,7 +895,8 @@ export function buildRoads(
     chunk.push(range);
   };
   for (const road of data.roads) {
-    const path = motorways?.get(road) ?? roadPoints(road, inv, nodes.get(road));
+    const path = gradedPaths?.get(road) ?? roadPoints(road, inv, nodes.get(road));
+    allPaths.push({ path, cls: road[0] });
     if (path.direction) bridgePaths.push(path);
     if (path.approaches && path.xs.some((x, i) => x === SCRAMBLE_X && path.zs[i] === SCRAMBLE_Z)) {
       hasShibuyaCrossing = true;
@@ -942,6 +947,10 @@ export function buildRoads(
   });
   const group = new THREE.Group();
   if (hasShibuyaCrossing) group.add(buildShibuyaCrossing(uniforms));
+  const structures = buildViaducts(allPaths, allPaths, uniforms);
+  const lights = buildUnderpassLights(allPaths, uniforms);
+  if (lights) structures.add(lights);
+  group.add(structures);
   for (const ranges of chunks.values()) {
     group.add(buildRoadChunk(ranges, material, crossingMaterial, bridgeMaterial));
     const decks: RoadRange[] = [];

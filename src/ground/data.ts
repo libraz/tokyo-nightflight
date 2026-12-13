@@ -7,6 +7,8 @@ export interface GroundData {
   scale: number;
   /** `[class, level, x0, z0, x1, z1, ...]` in units of `1 / scale` metres. */
   roads: number[][];
+  /** Elevated non-motorway roads and railways, using the same record shape and coordinates. */
+  bridges?: number[][];
   platforms: Mesh2d;
   water: Mesh2d;
 }

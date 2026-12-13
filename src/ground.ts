@@ -13,9 +13,10 @@ import * as THREE from 'three';
 import { buildBridgeTruss } from './bridge.ts';
 import type { SharedUniforms } from './environment.ts';
 import { projectLonLat } from './geo.ts';
+import { prepareTransport } from './ground/bridge-grades.ts';
 import { CLASS_RAIL, type GroundData, HEADER, ROAD_WIDTH } from './ground/data.ts';
+import { junctions } from './ground/junctions.ts';
 import { buildPlatforms } from './ground/platforms.ts';
-import { prepareMotorways } from './ground/road-grades.ts';
 import { buildRoads, lowerDeckHeight, SHOP_LIGHT_GLSL, upperDeckHeight } from './ground/roads.ts';
 import { buildTraffic } from './ground/traffic.ts';
 import { buildTrains } from './ground/trains.ts';
@@ -312,6 +313,9 @@ function buildGroundPlane(uniforms: SharedUniforms, bounds: THREE.Vector4): THRE
     uniforms: { ...uniforms, uDetailBounds: { value: bounds } },
     depthFunc: THREE.LessEqualDepth,
     depthWrite: false,
+    stencilWrite: true,
+    stencilFunc: THREE.NotEqualStencilFunc,
+    stencilRef: 1,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -555,6 +559,8 @@ function streetMap(data: GroundData, bounds: THREE.Vector4): THREE.CanvasTexture
     [139.7039, 35.6939, 285, 'blue'], // Kabukicho
     [139.6941, 35.6912, 330, 'blue'], // Shinjuku west offices
     [139.7006, 35.6867, 240, 'blue'], // Southern station approaches
+    [139.7712, 35.6981, 175, 'blue'], // Akihabara Electric Town
+    [139.7715, 35.7001, 155, 'blue'], // Chuo-dori north of the station
     [139.765, 35.6715, 480, 'blue'], // Ginza
   ] as const;
   for (const [lon, lat, radius, hue] of centres) {
@@ -631,16 +637,17 @@ export async function createGround(uniforms: SharedUniforms): Promise<Ground> {
   const detailBounds = roadBounds(data);
   uniforms.uStreetBounds.value.copy(detailBounds);
   uniforms.uStreetMap.value = streetMap(data, detailBounds);
-  const motorways = prepareMotorways(data);
-  const roads = buildRoads(data, uniforms, motorways);
-  roads.add(buildPlatforms(data, uniforms));
+  const nodes = junctions(data);
+  const paths = prepareTransport(data, nodes);
+  const roads = buildRoads(data, uniforms, paths, nodes);
+  roads.add(buildPlatforms(data, uniforms, paths));
   roads.add(buildDistantLights(detailBounds, uniforms));
   roads.add(buildShibauraCargo(uniforms));
   return {
     roads,
     bridgeTruss: buildBridgeTruss(uniforms, upperDeckHeight, lowerDeckHeight),
-    traffic: buildTraffic(data, uniforms, motorways),
-    trains: buildTrains(data, uniforms),
+    traffic: buildTraffic(data, uniforms, paths),
+    trains: buildTrains(data, uniforms, paths),
     plane: buildGroundPlane(uniforms, detailBounds),
     water: new Water(data, uniforms),
     detailBounds,

@@ -1,9 +1,140 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from '../environment.ts';
 import { ATMOSPHERE_GLSL, HASH_GLSL } from '../shader-chunks.ts';
-import type { GroundData } from './data.ts';
+import { CLASS_RAIL, type GroundData } from './data.ts';
+import { type Polyline, ROAD_Y, roadPoints } from './roads.ts';
 
 const PLATFORM_Y = 1.3;
+const TRACK_CELL_SIZE = 64;
+const TRACK_SEGMENT_LENGTH = 16;
+const MAX_TRACK_DISTANCE = 28;
+const MAX_PLATFORM_GRADE = 0.05;
+
+interface RailSegment {
+  x0: number;
+  z0: number;
+  y0: number;
+  x1: number;
+  z1: number;
+  y1: number;
+}
+
+type RailIndex = Map<string, RailSegment[]>;
+
+function trackCell(x: number, z: number): string {
+  return `${Math.floor(x / TRACK_CELL_SIZE)},${Math.floor(z / TRACK_CELL_SIZE)}`;
+}
+
+/** Index running tracks around platforms, including level tracks that anchor the datum. */
+function railIndex(data: GroundData, gradedPaths?: ReadonlyMap<number[], Polyline>): RailIndex {
+  const index: RailIndex = new Map();
+  const inv = 1 / data.scale;
+  for (const road of data.roads) {
+    if (road[0] !== CLASS_RAIL) continue;
+    const { xs, ys, zs } = gradedPaths?.get(road) ?? roadPoints(road, inv);
+    for (let i = 1; i < xs.length; i++) {
+      const x0 = xs[i - 1];
+      const z0 = zs[i - 1];
+      const y0 = ys[i - 1];
+      const x1 = xs[i];
+      const z1 = zs[i];
+      const y1 = ys[i];
+      const length = Math.hypot(x1 - x0, z1 - z0);
+      const pieces = Math.max(1, Math.ceil(length / TRACK_SEGMENT_LENGTH));
+      for (let piece = 0; piece < pieces; piece++) {
+        const from = piece / pieces;
+        const to = (piece + 1) / pieces;
+        const segment: RailSegment = {
+          x0: THREE.MathUtils.lerp(x0, x1, from),
+          z0: THREE.MathUtils.lerp(z0, z1, from),
+          y0: THREE.MathUtils.lerp(y0, y1, from),
+          x1: THREE.MathUtils.lerp(x0, x1, to),
+          z1: THREE.MathUtils.lerp(z0, z1, to),
+          y1: THREE.MathUtils.lerp(y0, y1, to),
+        };
+        const cell = trackCell((segment.x0 + segment.x1) / 2, (segment.z0 + segment.z1) / 2);
+        const entries = index.get(cell) ?? [];
+        entries.push(segment);
+        index.set(cell, entries);
+      }
+    }
+  }
+  return index;
+}
+
+function trackHeightAt(x: number, z: number, index: RailIndex): number {
+  const cx = Math.floor(x / TRACK_CELL_SIZE);
+  const cz = Math.floor(z / TRACK_CELL_SIZE);
+  const maxDistanceSq = MAX_TRACK_DISTANCE * MAX_TRACK_DISTANCE;
+  let bestDistanceSq = maxDistanceSq;
+  let height = ROAD_Y;
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const candidates = index.get(`${cx + dx},${cz + dz}`);
+      if (!candidates) continue;
+      for (const segment of candidates) {
+        const vx = segment.x1 - segment.x0;
+        const vz = segment.z1 - segment.z0;
+        const lengthSq = vx * vx + vz * vz;
+        const t =
+          lengthSq > 0
+            ? THREE.MathUtils.clamp(
+                ((x - segment.x0) * vx + (z - segment.z0) * vz) / lengthSq,
+                0,
+                1,
+              )
+            : 0;
+        const px = segment.x0 + vx * t;
+        const pz = segment.z0 + vz * t;
+        const distanceSq = (x - px) ** 2 + (z - pz) ** 2;
+        const candidateHeight = THREE.MathUtils.lerp(segment.y0, segment.y1, t);
+        const tied = Math.abs(distanceSq - bestDistanceSq) < 0.01;
+        if (distanceSq > bestDistanceSq || (tied && candidateHeight >= height)) continue;
+        bestDistanceSq = distanceSq;
+        height = candidateHeight;
+      }
+    }
+  }
+  return Math.max(0, height - ROAD_Y);
+}
+
+function median(values: number[]): number {
+  values.sort((a, b) => a - b);
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 === 0 ? (values[middle - 1] + values[middle]) / 2 : values[middle];
+}
+
+/** Keep gentle grades, and use the component median when a local height jump folds the deck. */
+function smoothPlatformHeights(
+  positions: Float32Array,
+  vertices: number[],
+  triangles: number[],
+): void {
+  if (vertices.length < 3) return;
+  let steep = false;
+  for (let i = 0; i + 2 < triangles.length; i += 3) {
+    const [a, b, c] = triangles.slice(i, i + 3);
+    for (const [first, second] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      const horizontal = Math.hypot(
+        positions[first] - positions[second],
+        positions[first + 2] - positions[second + 2],
+      );
+      const rise = Math.abs(positions[first + 1] - positions[second + 1]);
+      if ((horizontal === 0 && rise > 0) || rise / horizontal > MAX_PLATFORM_GRADE) {
+        steep = true;
+        break;
+      }
+    }
+    if (steep) break;
+  }
+  if (!steep) return;
+  const height = median(vertices.map((i) => positions[i + 1]));
+  for (const i of vertices) positions[i + 1] = height;
+}
 
 const platformVertex = /* glsl */ `
 attribute vec3 aPlatform;
@@ -135,6 +266,7 @@ function platformCoordinates(positions: Float32Array, indices: number[]): THREE.
   const local = new Float32Array(positions.length);
   for (const { vertices, triangles } of groups.values()) {
     if (vertices.length < 3) continue;
+    smoothPlatformHeights(positions, vertices, triangles);
     // Principal axis of the footprint, independent of the triangulation.
     let x = 0;
     let z = 0;
@@ -176,12 +308,19 @@ function platformCoordinates(positions: Float32Array, indices: number[]): THREE.
   return new THREE.BufferAttribute(local, 3);
 }
 
-export function buildPlatforms(data: GroundData, uniforms: SharedUniforms): THREE.Mesh {
+export function buildPlatforms(
+  data: GroundData,
+  uniforms: SharedUniforms,
+  gradedPaths?: ReadonlyMap<number[], Polyline>,
+): THREE.Mesh {
   const inv = 1 / data.scale;
   const source = data.platforms.positions;
   const positions = new Float32Array((source.length / 2) * 3);
+  const tracks = railIndex(data, gradedPaths);
   for (let i = 0; i < source.length / 2; i++) {
-    positions.set([source[i * 2] * inv, PLATFORM_Y, source[i * 2 + 1] * inv], i * 3);
+    const x = source[i * 2] * inv;
+    const z = source[i * 2 + 1] * inv;
+    positions.set([x, PLATFORM_Y + trackHeightAt(x, z, tracks), z], i * 3);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));

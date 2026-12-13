@@ -446,7 +446,7 @@ class TrafficPathAtlas {
 export function buildTraffic(
   data: GroundData,
   uniforms: SharedUniforms,
-  motorways?: ReadonlyMap<number[], Polyline>,
+  gradedPaths?: ReadonlyMap<number[], Polyline>,
 ): THREE.Points {
   const inv = 1 / data.scale;
   const atlas = new TrafficPathAtlas();
@@ -463,7 +463,7 @@ export function buildTraffic(
   for (const road of data.roads) {
     const cls = road[0];
     if (cls >= TRAFFIC.length) continue;
-    const centre = motorways?.get(road) ?? roadPoints(road, inv);
+    const centre = gradedPaths?.get(road) ?? roadPoints(road, inv);
     if (centre.xs.length < 2) continue;
     const roadLength = centre.along[centre.along.length - 1];
     if (roadLength < 60) continue;
