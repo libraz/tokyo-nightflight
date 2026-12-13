@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PerspectiveCamera, Vector3, type WebGLRenderer, type WebGLRenderTarget } from 'three';
+import {
+  CircleGeometry,
+  Group,
+  type Material,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+  type WebGLRenderer,
+  type WebGLRenderTarget,
+} from 'three';
 import { createUniforms } from '../src/environment.ts';
 import { Sky } from '../src/sky.ts';
 
@@ -68,6 +79,129 @@ function setup() {
     height: () => height,
   };
 }
+
+function setupGroundCulling() {
+  const sky = new Sky(createUniforms());
+  const camera = new PerspectiveCamera(55, 16 / 9, 5, 90000);
+  const ground = new Mesh(
+    new CircleGeometry(70000, 64).rotateX(-Math.PI / 2),
+    new MeshBasicMaterial(),
+  );
+  ground.updateMatrixWorld(true);
+  const scene = new Scene();
+  const group = new Group();
+  const renderer = {} as WebGLRenderer;
+  const renderDrawRange = () => {
+    camera.updateMatrixWorld(true);
+    sky.dome.onBeforeRender(
+      renderer,
+      scene,
+      camera,
+      sky.dome.geometry,
+      sky.dome.material as Material,
+      group,
+    );
+    return sky.dome.geometry.drawRange.count;
+  };
+  const fullCount = sky.dome.geometry.index?.count ?? 0;
+  return { sky, ground, camera, renderDrawRange, fullCount };
+}
+
+test('opaque ground hides the lower sky only when its horizon footprint is covered', () => {
+  const { sky, ground, camera, renderDrawRange, fullCount } = setupGroundCulling();
+  assert.equal(fullCount, 6624);
+  assert.equal(renderDrawRange(), fullCount);
+
+  sky.setGround(ground);
+  camera.position.set(0, 300, 0);
+  assert.equal(renderDrawRange(), 3600);
+  assert.equal(sky.dome.geometry.drawRange.start, 0);
+
+  // The horizon row remains available after the crop.
+  camera.position.set(0, 300, 0);
+  assert.equal(renderDrawRange(), 3600);
+});
+
+test('hidden, translucent, or layer-mismatched ground restores the complete dome', () => {
+  const { sky, ground, camera, renderDrawRange, fullCount } = setupGroundCulling();
+  sky.setGround(ground);
+  camera.position.set(0, 300, 0);
+  assert.equal(renderDrawRange(), 3600);
+
+  ground.visible = false;
+  assert.equal(renderDrawRange(), fullCount);
+  ground.visible = true;
+
+  ground.material.transparent = true;
+  assert.equal(renderDrawRange(), fullCount);
+  ground.material.transparent = false;
+
+  ground.material.colorWrite = false;
+  assert.equal(renderDrawRange(), fullCount);
+  ground.material.colorWrite = true;
+  ground.material.wireframe = true;
+  assert.equal(renderDrawRange(), fullCount);
+  ground.material.wireframe = false;
+
+  ground.material.opacity = 0.5;
+  assert.equal(renderDrawRange(), fullCount);
+  ground.material.opacity = 1;
+
+  ground.material.alphaTest = 0.1;
+  assert.equal(renderDrawRange(), fullCount);
+  ground.material.alphaTest = 0;
+
+  const multiMaterialGround = ground as Mesh<
+    CircleGeometry,
+    MeshBasicMaterial | MeshBasicMaterial[]
+  >;
+  multiMaterialGround.material = [new MeshBasicMaterial()];
+  assert.equal(renderDrawRange(), fullCount);
+  multiMaterialGround.material = new MeshBasicMaterial();
+
+  ground.layers.set(1);
+  assert.equal(renderDrawRange(), fullCount);
+  ground.layers.set(0);
+});
+
+test('low, below-ground, distant, or mirrored cameras keep the full dome', () => {
+  const { sky, ground, camera, renderDrawRange, fullCount } = setupGroundCulling();
+  sky.setGround(ground);
+  camera.position.set(0, 300, 0);
+  assert.equal(renderDrawRange(), 3600);
+
+  camera.position.y = camera.near;
+  assert.equal(renderDrawRange(), fullCount);
+  camera.position.y = -300;
+  assert.equal(renderDrawRange(), fullCount);
+
+  camera.position.set(70000, 300, 0);
+  assert.equal(renderDrawRange(), fullCount);
+  camera.position.set(0, 300, 0);
+
+  // Water renders the sky from a camera below the reflecting plane.
+  camera.position.y = -300;
+  assert.equal(renderDrawRange(), fullCount);
+});
+
+test('transformed and partial-circle grounds cannot crop the lower sky', () => {
+  const { sky, ground, camera, renderDrawRange, fullCount } = setupGroundCulling();
+  sky.setGround(ground);
+  camera.position.set(0, 300, 0);
+  ground.position.x = 1;
+  ground.updateMatrixWorld(true);
+  assert.equal(renderDrawRange(), fullCount);
+
+  const partialGround = new Mesh(
+    new CircleGeometry(70000, 64, 0, Math.PI).rotateX(-Math.PI / 2),
+    new MeshBasicMaterial(),
+  );
+  partialGround.updateMatrixWorld(true);
+  sky.setGround(partialGround);
+  ground.position.x = 0;
+  ground.updateMatrixWorld(true);
+  assert.equal(renderDrawRange(), fullCount);
+});
 
 test('cloud coverage wraps at the panorama seam and refreshes on a fast turn', () => {
   const { update, checkCoverage, width } = setup();

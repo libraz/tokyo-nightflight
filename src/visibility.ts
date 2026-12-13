@@ -3,6 +3,19 @@ import { Box3, Matrix4, Vector3 } from 'three';
 
 const identityMatrix = new Matrix4();
 
+function intersectsFrustumSides(frustum: THREE.Frustum | THREE.FrustumArray, box: Box3): boolean {
+  // For array cameras keep the full range to cover every eye.
+  if (!('planes' in frustum)) return true;
+  for (let i = 0; i < 4; i++) {
+    const { normal, constant } = frustum.planes[i];
+    const x = normal.x > 0 ? box.max.x : box.min.x;
+    const y = normal.y > 0 ? box.max.y : box.min.y;
+    const z = normal.z > 0 ? box.max.z : box.min.z;
+    if (normal.x * x + normal.y * y + normal.z * z + constant < 0) return false;
+  }
+  return true;
+}
+
 /** Flat, upward-facing overlays and distant lamps never contribute to the water mirror. */
 export const MAIN_VIEW_LAYER = 1;
 
@@ -59,6 +72,7 @@ export function cullWhenDark(
 export function createDrawRangeCuller(
   object: THREE.Mesh | THREE.Points,
   blockSize: number,
+  sidePlanesOnly = false,
 ): (frustum: THREE.Frustum | THREE.FrustumArray) => boolean {
   if (!Number.isInteger(blockSize) || blockSize < 1) {
     throw new RangeError('Draw range block size must be a positive integer');
@@ -68,6 +82,9 @@ export function createDrawRangeCuller(
   const index = geometry.index;
   const elementCount = index?.count ?? position.count;
   const blocks: THREE.Box3[] = [];
+  const intersects = sidePlanesOnly
+    ? intersectsFrustumSides
+    : (frustum: THREE.Frustum | THREE.FrustumArray, box: Box3) => frustum.intersectsBox(box);
   const point = new Vector3();
   for (let start = 0; start < elementCount; start += blockSize) {
     const end = Math.min(start + blockSize, elementCount);
@@ -89,10 +106,9 @@ export function createDrawRangeCuller(
       geometry.setDrawRange(0, elementCount);
       return true;
     }
-
     let first = 0;
     while (first < blocks.length) {
-      if (frustum.intersectsBox(blocks[first])) break;
+      if (intersects(frustum, blocks[first])) break;
       first++;
     }
     if (first === blocks.length) {
@@ -102,7 +118,7 @@ export function createDrawRangeCuller(
 
     let last = blocks.length - 1;
     while (last > first) {
-      if (frustum.intersectsBox(blocks[last])) break;
+      if (intersects(frustum, blocks[last])) break;
       last--;
     }
     const start = first * blockSize;

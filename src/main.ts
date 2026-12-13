@@ -22,6 +22,7 @@ import { skytreeDemoMode } from './skytree-schedule.ts';
 import { createTokyoDome } from './tokyo-dome.ts';
 import { createTokyoTower } from './tokyo-tower.ts';
 import { MAIN_VIEW_LAYER } from './visibility.ts';
+import { withWireframe } from './wireframe.ts';
 import './style.css';
 
 const FOV = 55;
@@ -113,6 +114,7 @@ createGround(uniforms)
       loaded.traffic,
       loaded.trains,
     );
+    sky.setGround(loaded.plane);
     groundSettled = true;
     resize();
   })
@@ -129,7 +131,15 @@ function toggleTime(): void {
   environment.toggle();
   hud.setDay(environment.isDay);
 }
-const hud = new Hud(app, toggleTime);
+let wireframe = false;
+let renderedWireframe = false;
+function toggleWireframe(): void {
+  wireframe = !wireframe;
+  hud.setWireframe(wireframe);
+}
+const hud = new Hud(app, toggleTime, (enabled) => {
+  wireframe = enabled;
+});
 hud.setDay(environment.isDay);
 
 /** Share of the budgeted resolution in use; lowered when frames run slow. */
@@ -179,12 +189,22 @@ canvas.addEventListener(
 );
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Space') {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'checkbox') return;
     event.preventDefault();
     flight.paused = !flight.paused;
   } else if (event.code === 'KeyH') {
     hud.toggle();
   } else if (event.code === 'KeyT') {
     toggleTime();
+  } else if (
+    event.code === 'KeyW' &&
+    !event.repeat &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    toggleWireframe();
   }
 });
 
@@ -192,7 +212,10 @@ const timer = new THREE.Timer();
 timer.connect(document);
 // Upload newly visible meshes with the same HDR shaders while the card covers
 // the canvas. The full-size pipeline runs once initially and once with ground.
-const warmTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
+const warmTarget = new THREE.WebGLRenderTarget(4, 4, {
+  type: THREE.HalfFloatType,
+  stencilBuffer: true,
+});
 let warmedGround: Ground | null | undefined;
 let warmedVersion = -1;
 let warmedChildren = -1;
@@ -222,7 +245,7 @@ renderer.setAnimationLoop(() => {
   city.update();
   hud.update(camera, flight.paused ? 0 : flight.speed);
 
-  imagery?.update(camera, environment.needsDaylight);
+  imagery?.update(camera, environment.needsDaylight, wireframe);
   const starting = !revealed;
   if (starting) {
     const changed = city.visibilityVersion !== startupVisibilityVersion;
@@ -299,22 +322,28 @@ renderer.setAnimationLoop(() => {
     }
   }
 
-  const refresh = revealed && (starting || warmedGround !== ground);
+  const refresh =
+    (revealed && (starting || warmedGround !== ground)) || wireframe !== renderedWireframe;
   warmedGround = ground;
-  sky.update(renderer, refresh, camera);
-  if (ground) {
-    ground.roads.visible = uniforms.uLights.value > 0;
-    ground.water.renderReflection(
-      renderer,
-      scene,
-      camera,
-      sky.dome,
-      reflectionExclusions,
-      1.5 / uniforms.uFogDensity.value,
-      refresh,
-    );
-    // Do not retain unloaded tile scenes while flying inland.
-    hiddenInMirror.length = 0;
-  }
-  post.render(elapsed, environment.exposure, environment.bloom, uniforms.uNightSky.value);
+  if (ground) ground.roads.visible = uniforms.uLights.value > 0;
+  const renderFrame = () => {
+    sky.update(renderer, refresh, camera);
+    if (ground) {
+      ground.water.renderReflection(
+        renderer,
+        scene,
+        camera,
+        sky.dome,
+        reflectionExclusions,
+        1.5 / uniforms.uFogDensity.value,
+        refresh,
+      );
+      // Do not retain unloaded tile scenes while flying inland.
+      hiddenInMirror.length = 0;
+    }
+    post.render(elapsed, environment.exposure, environment.bloom, uniforms.uNightSky.value);
+  };
+  if (wireframe) withWireframe(scene, renderFrame);
+  else renderFrame();
+  renderedWireframe = wireframe;
 });

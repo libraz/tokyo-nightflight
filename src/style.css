@@ -300,6 +300,27 @@ canvas:active {
   padding: 3px 0;
 }
 
+.hud-menu-wireframe {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  cursor: pointer;
+}
+
+.hud-menu-wireframe input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.hud-menu-wireframe:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
 .hud-menu a {
   color: var(--ink);
   text-decoration: none;
@@ -362,6 +383,10 @@ canvas:active {
 @media (pointer: coarse) {
   .hud-menu-links a,
   .hud-menu-languages a {
+    min-height: 44px;
+  }
+
+  .hud-menu-wireframe {
     min-height: 44px;
   }
 }

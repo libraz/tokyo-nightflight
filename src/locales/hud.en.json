@@ -14,7 +14,8 @@
     "pause": "Space — pause",
     "time": "T — day / night",
     "reset": "Double-click — reset view",
-    "hud": "H — hide text"
+    "hud": "H — hide text",
+    "wireframe": "W — wireframe rendering"
   },
   "mode": {
     "toDay": "Switch to day",

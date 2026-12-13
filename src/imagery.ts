@@ -3,8 +3,8 @@
  *
  * Each zoom level keeps a square block of tiles around a point ahead of the camera;
  * finer levels cover less ground and draw over coarser ones, so resolution follows
- * distance. Fully covered coarse tiles can be skipped in full daylight. Tiles are
- * neither fetched nor drawn at night.
+ * distance. Full daylight skips covered parts of coarse tiles. Tiles are neither
+ * fetched nor drawn at night.
  */
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
@@ -27,7 +27,7 @@ const LEAD = 0.3;
 const LEAD_DISTANCE = 40075017 * Math.cos((35.67 * Math.PI) / 180) * (2 * BLOCK_RADIUS + 1) * LEAD;
 const MAX_REQUESTS = 8;
 const MAX_ANISOTROPY = 8;
-/** Quads are subdivided so the Mercator grid follows the local projection. */
+/** Four cells per axis follow the local projection and match the 4 × 4 coverage mask. */
 const SEGMENTS = 4;
 /** Photograph brightness to albedo under the light it was taken in. */
 const ALBEDO_GAIN = 0.85;
@@ -68,6 +68,7 @@ interface Tile {
   x: number;
   y: number;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null;
+  coverageMask: number;
   texture: THREE.Texture | null;
   requested: boolean;
 }
@@ -100,15 +101,20 @@ export class Imagery {
   private readonly tiles = new Map<string, Tile>();
   private readonly queue: string[] = [];
   private readonly loader = new THREE.TextureLoader();
-  private readonly index: THREE.BufferAttribute;
+  private readonly fullIndices: Uint16Array;
+  private readonly corner = new THREE.Vector3();
   private readonly forward = new THREE.Vector3();
   private readonly blocks: [number, number, number][] = Array.from(
     { length: MAX_ZOOM - MIN_ZOOM + 1 },
     (_, index) => [MIN_ZOOM + index, Number.NaN, Number.NaN],
   );
+  // One bit per tile in each row of a zoom block. Three zero bits on the
+  // left let a four-wide neighbourhood straddle the edge without wrapping.
+  private readonly loaded = this.blocks.map(() => new Uint16Array(2 * BLOCK_RADIUS + 1));
   private requests = 0;
   private coverageDirty = true;
   private opaque = false;
+  private frontToBack = false;
 
   private readonly uniforms: SharedUniforms;
   private readonly detailBounds: THREE.Vector4;
@@ -126,12 +132,12 @@ export class Imagery {
         index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
       }
     }
-    this.index = new THREE.BufferAttribute(new Uint16Array(index), 1);
+    this.fullIndices = new Uint16Array(index);
     this.group.visible = false;
   }
 
   /** Keeps the tile blocks centred ahead of the camera while `active`. */
-  update(camera: THREE.PerspectiveCamera, active: boolean): void {
+  update(camera: THREE.PerspectiveCamera, active: boolean, wireframe = false): void {
     this.group.visible = active;
     if (!active) return;
 
@@ -160,26 +166,93 @@ export class Imagery {
     this.pump();
     // During a fade every layer contributes to the blended result.
     const opaque = this.uniforms.uDaylight.value === 1;
-    if (opaque !== this.opaque || (opaque && this.coverageDirty)) {
+    const frontToBack = opaque && !wireframe;
+    if (frontToBack !== this.frontToBack) {
       for (const tile of this.tiles.values()) {
-        if (tile.mesh) tile.mesh.visible = !opaque || !this.covered(tile);
+        if (tile.mesh) this.updateMode(tile, frontToBack);
+      }
+      this.frontToBack = frontToBack;
+    }
+    if (opaque !== this.opaque || (opaque && this.coverageDirty)) {
+      if (opaque) {
+        for (const rows of this.loaded) rows.fill(0);
+        for (const tile of this.tiles.values()) {
+          if (!tile.mesh) continue;
+          const level = tile.zoom - MIN_ZOOM;
+          const block = this.blocks[level];
+          const row = tile.y - block[2] + BLOCK_RADIUS;
+          this.loaded[level][row] |= 1 << (tile.x - block[1] + BLOCK_RADIUS + 3);
+        }
+      }
+      for (const tile of this.tiles.values()) {
+        if (tile.mesh) {
+          if (tile.zoom < MAX_ZOOM) this.updateCoverage(tile, opaque ? this.neighbours(tile) : 0);
+        }
       }
       this.opaque = opaque;
       this.coverageDirty = false;
     }
   }
 
-  private covered({ zoom, x, y }: Tile): boolean {
-    if (zoom === MAX_ZOOM) return false;
-    // Projected tile edges at adjacent zooms are not identical straight lines.
-    // Require the four children plus a ring of neighbours to cover the seams.
-    const next = zoom + 1;
-    for (let j = 2 * y - 1; j <= 2 * y + 2; j++) {
-      for (let i = 2 * x - 1; i <= 2 * x + 2; i++) {
-        if (!this.tiles.get(`${next}/${i}/${j}`)?.mesh) return false;
+  private updateMode(tile: Tile, frontToBack: boolean): void {
+    const mesh = tile.mesh;
+    if (!mesh) return;
+    const material = mesh.material;
+    material.stencilZPass = frontToBack ? THREE.ReplaceStencilOp : THREE.KeepStencilOp;
+    material.blending = frontToBack ? THREE.NoBlending : THREE.CustomBlending;
+    mesh.renderOrder = frontToBack
+      ? BACKGROUND_ORDER.ground - tile.zoom * 0.01
+      : BACKGROUND_ORDER.imagery + tile.zoom * 0.01;
+  }
+
+  /** Next zoom's 4 × 4 tiles starting at (2x − 1, 2y − 1), in row-major order. */
+  private neighbours(tile: Tile): number {
+    const level = tile.zoom + 1 - MIN_ZOOM;
+    const block = this.blocks[level];
+    const rows = this.loaded[level];
+    const x = 2 * tile.x - 1 - block[1] + BLOCK_RADIUS;
+    const y = 2 * tile.y - 1 - block[2] + BLOCK_RADIUS;
+    if (x < -3 || x >= rows.length || y < -3 || y >= rows.length) return 0;
+    let mask = 0;
+    for (let j = 0; j < 4; j++) {
+      const row = y + j;
+      if (row >= 0 && row < rows.length) mask |= ((rows[row] >> (x + 3)) & 15) << (4 * j);
+    }
+    return mask;
+  }
+
+  private updateCoverage(tile: Tile, mask: number): void {
+    const mesh = tile.mesh;
+    const index = mesh?.geometry.index;
+    if (!mesh || !index || tile.coverageMask === mask) return;
+    tile.coverageMask = mask;
+
+    const position = mesh.geometry.getAttribute('position');
+    const bounds = mesh.geometry.boundingBox?.makeEmpty();
+    const indices = index.array;
+    let count = 0;
+    let changed = false;
+    for (let j = 0; j < SEGMENTS; j++) {
+      for (let i = 0; i < SEGMENTS; i++) {
+        // Projected edges can differ between zooms. Require the child and
+        // its three neighbours at the child corner nearest this cell.
+        const shift = ((j + 1) >> 1) * 4 + ((i + 1) >> 1);
+        const required = 0x33 << shift;
+        if ((mask & required) === required) continue;
+
+        const cell = (j * SEGMENTS + i) * 6;
+        for (let k = 0; k < 6; k++) {
+          const vertex = this.fullIndices[cell + k];
+          if (indices[count] !== vertex) changed = true;
+          indices[count++] = vertex;
+          bounds?.expandByPoint(this.corner.fromBufferAttribute(position, vertex));
+        }
       }
     }
-    return true;
+
+    if (changed) index.needsUpdate = true;
+    mesh.geometry.setDrawRange(0, count);
+    mesh.visible = count > 0;
   }
 
   private retarget(blocks: [number, number, number][]): void {
@@ -195,7 +268,15 @@ export class Imagery {
           wanted.add(key);
           let tile = this.tiles.get(key);
           if (!tile) {
-            tile = { zoom, x, y, mesh: null, texture: null, requested: false };
+            tile = {
+              zoom,
+              x,
+              y,
+              mesh: null,
+              coverageMask: 0,
+              texture: null,
+              requested: false,
+            };
             this.tiles.set(key, tile);
           }
           if (!tile.requested) this.queue.push(key);
@@ -258,11 +339,13 @@ export class Imagery {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geometry.setIndex(this.index);
+    const tileIndex = new THREE.BufferAttribute(this.fullIndices.slice(), 1);
+    geometry.setIndex(tileIndex);
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
+    geometry.setDrawRange(0, tileIndex.count);
 
-    // Blended but kept in the opaque list, so it draws under the water and buildings.
+    // The opaque mode avoids blending against samples already covered by fine tiles.
     const material = new THREE.ShaderMaterial({
       vertexShader: vertex,
       fragmentShader: fragment,
@@ -271,16 +354,19 @@ export class Imagery {
         uMap: { value: texture },
         uDetailBounds: { value: this.detailBounds },
       },
-      blending: THREE.CustomBlending,
       blendSrc: THREE.SrcAlphaFactor,
       blendDst: THREE.OneMinusSrcAlphaFactor,
       depthFunc: THREE.LessEqualDepth,
       depthWrite: false,
+      stencilWrite: true,
+      stencilFunc: THREE.NotEqualStencilFunc,
+      stencilRef: 1,
+      blending: this.opaque ? THREE.NoBlending : THREE.CustomBlending,
     });
     tile.mesh = new THREE.Mesh(geometry, material);
     tile.mesh.matrixAutoUpdate = false;
     tile.mesh.intersectsFrustum = intersectsTile;
-    tile.mesh.renderOrder = BACKGROUND_ORDER.imagery + zoom * 0.01;
+    this.updateMode(tile, this.frontToBack);
     this.group.add(tile.mesh);
     this.coverageDirty = true;
   }

@@ -42,7 +42,7 @@ const AREAS: Area[] = [
 ];
 
 /** Locale keys under `hint`, in the order they are listed. */
-const HINTS = ['look', 'speed', 'pause', 'time', 'reset', 'hud'];
+const HINTS = ['look', 'speed', 'pause', 'time', 'reset', 'hud', 'wireframe'];
 
 /** Data sources credited in the menu: locale key under `credit`, and the page each links to. */
 const CREDITS: [key: string, url: string][] = [
@@ -110,6 +110,9 @@ export class Hud {
   private readonly musicButton = element('button', 'hud-music-button');
   private readonly menuButton = element('button', 'hud-menu-button');
   private readonly menu = element('div', 'hud-menu');
+  private readonly wireframeCheckbox = document.createElement('input');
+  private readonly wireframeLabel = element('span', '');
+  private readonly wireframeControl = element('label', 'hud-menu-wireframe');
   private music: HTMLAudioElement | null = null;
   // The music button answers its own press; starting here too would have its click pause again.
   private readonly resumeMusic = (event: Event): void => {
@@ -125,12 +128,21 @@ export class Hud {
   private pendingArea: Area | null = null;
 
   /** `onToggleTime` runs when the day/night control is pressed. */
-  constructor(parent: HTMLElement, onToggleTime: () => void) {
+  constructor(
+    parent: HTMLElement,
+    onToggleTime: () => void,
+    onWireframeChange: (enabled: boolean) => void,
+  ) {
     this.areaBlock.append(this.areaSub, this.areaName, this.stats);
     this.modeButton.setAttribute('type', 'button');
     this.modeButton.addEventListener('click', onToggleTime);
     this.musicButton.setAttribute('type', 'button');
     this.musicButton.addEventListener('click', () => this.toggleMusic());
+    this.wireframeCheckbox.type = 'checkbox';
+    this.wireframeCheckbox.addEventListener('change', () =>
+      onWireframeChange(this.wireframeCheckbox.checked),
+    );
+    this.wireframeControl.append(this.wireframeCheckbox, this.wireframeLabel);
 
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
@@ -161,6 +173,11 @@ export class Hud {
     this.modeButton.textContent = t(day ? 'mode.toNight' : 'mode.toDay');
   }
 
+  /** Reflects the renderer's wireframe state in the menu checkbox. */
+  setWireframe(enabled: boolean): void {
+    this.wireframeCheckbox.checked = enabled;
+  }
+
   /** Writes every piece of text in the current language; runs again when it changes. */
   private translate(): void {
     this.number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
@@ -170,6 +187,7 @@ export class Hud {
     this.overlayTitle.textContent = t('title');
     this.overlayStatus.textContent = t('loading');
     this.overlayCredit.textContent = t('credit.short');
+    this.wireframeLabel.textContent = t('hint.wireframe');
     this.menuButton.setAttribute('aria-label', t('menu.label'));
     this.updateMusicButton();
     this.fillMenu();
@@ -254,7 +272,9 @@ export class Hud {
   }
 
   private fillMenu(): void {
-    const controls = HINTS.map((key) => element('span', '', t(`hint.${key}`)));
+    const controls = HINTS.filter((key) => key !== 'wireframe').map((key) =>
+      element('span', '', t(`hint.${key}`)),
+    );
     const credits = CREDITS.map(([key, url]) => {
       const node = link(t(`credit.${key}`), url);
       node.target = '_blank';
@@ -274,7 +294,7 @@ export class Hud {
       return node;
     });
     this.menu.replaceChildren(
-      section(t('menu.controls'), list('hud-menu-controls', controls)),
+      section(t('menu.controls'), list('hud-menu-controls', [...controls, this.wireframeControl])),
       section(t('menu.data'), list('hud-menu-links', credits)),
       section(t('menu.language'), list('hud-menu-languages', choices)),
     );

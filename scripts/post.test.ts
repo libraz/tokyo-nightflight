@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { createPost } from '../src/post.ts';
 
-function mockRenderer(failOnFullscreen = false) {
+function mockRenderer(failOnFullscreen = false, supportsPackedHdr = true) {
   const previous = new THREE.WebGLRenderTarget(8, 8);
   let current: THREE.WebGLRenderTarget | null = previous;
   const renders: {
@@ -16,6 +16,7 @@ function mockRenderer(failOnFullscreen = false) {
   const scene = new THREE.Scene();
   const renderer = {
     autoClear: true,
+    extensions: { has: (name: string) => name === 'EXT_color_buffer_float' && supportsPackedHdr },
     toneMapping: THREE.NoToneMapping,
     toneMappingExposure: 1,
     getRenderTarget: () => current,
@@ -61,6 +62,9 @@ test('bloom reuses its first blur target and fullscreen draws overwrite without 
   const sceneDraw = mock.renders.find((render) => render.scene);
   const fullscreen = mock.renders.filter((render) => !render.scene);
   assert.ok(sceneDraw?.target);
+  assert.equal(sceneDraw.target.stencilBuffer, true);
+  assert.equal(sceneDraw.target.resolveStencilBuffer, false);
+  assert.equal(sceneDraw.target.storeMultisampledStencilBuffer, false);
   assert.equal(sceneDraw.autoClear, true);
   assert.ok(fullscreen.length > 0);
   assert.ok(fullscreen.every((render) => render.autoClear === false));
@@ -69,6 +73,32 @@ test('bloom reuses its first blur target and fullscreen draws overwrite without 
   assert.ok(fullscreen[0].sampled.includes(sceneDraw.target.texture));
   assert.equal(mock.current(), mock.previous);
   assert.equal(mock.renderer.autoClear, true);
+});
+
+test('bloom intermediates use packed HDR when supported and preserve it after resize', () => {
+  for (const supportsPackedHdr of [true, false]) {
+    const mock = mockRenderer(false, supportsPackedHdr);
+    const post = createPost(mock.renderer, mock.scene, new THREE.PerspectiveCamera());
+    for (const size of [64, 160]) {
+      post.setSize(size, size, 1);
+      mock.renders.length = 0;
+      post.render(1, 1, 0.3, 1);
+      const scene = mock.renders[0].target;
+      assert.ok(scene);
+      assert.equal(scene.width, size);
+      assert.equal(scene.texture.format, THREE.RGBAFormat);
+      assert.equal(scene.texture.type, THREE.HalfFloatType);
+      assert.equal(mock.renders[1].target?.width, size / 2);
+      for (const { target } of mock.renders.slice(1, -1)) {
+        assert.ok(target);
+        assert.equal(target.texture.format, supportsPackedHdr ? THREE.RGBFormat : THREE.RGBAFormat);
+        assert.equal(
+          target.texture.type,
+          supportsPackedHdr ? THREE.UnsignedInt101111Type : THREE.HalfFloatType,
+        );
+      }
+    }
+  }
 });
 
 test('post restores renderer state when a fullscreen draw throws', () => {

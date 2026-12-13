@@ -3,11 +3,19 @@
  * The uniforms declared here are the ones `Environment` drives.
  */
 
-// Render these opaque-list layers after the city, in painter's order. Setting
-// z to w tests against the cleared far depth without writing it. Covered MSAA
-// samples keep the city, and transparent streets still test against its depth.
+// After the sky, water and then opaque imagery (finest first) mark covered
+// MSAA samples with stencil 1. Ground, park and fading imagery skip those
+// samples. During fades photos blend coarse to fine over the ground instead.
+// All layers test at far depth without writing it so city occlusion and
+// transparent street lighting still use the original scene depth.
 // Use LessEqualDepth: interpolation can round a far sample just below 1.
-export const BACKGROUND_ORDER = { sky: 10, ground: 11, imagery: 12, water: 13 };
+export const BACKGROUND_ORDER = {
+  sky: 10,
+  water: 10.25,
+  ground: 11,
+  park: 11.5,
+  imagery: 12,
+};
 export const BACKGROUND_DEPTH_GLSL = 'gl_Position.z = gl_Position.w;';
 
 export const HASH_GLSL = /* glsl */ `

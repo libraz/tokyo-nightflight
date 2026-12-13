@@ -17,7 +17,7 @@ import {
   BACKGROUND_ORDER,
   HASH_GLSL,
 } from './shader-chunks.ts';
-import { cullLightRows } from './visibility.ts';
+import { createDrawRangeCuller, cullLightRows } from './visibility.ts';
 
 /** Reflection buffer size relative to the drawing buffer. */
 const REFLECTION_SCALE = 0.5;
@@ -527,6 +527,10 @@ export class Water {
       },
       depthFunc: THREE.LessEqualDepth,
       depthWrite: false,
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.AlwaysStencilFunc,
+      stencilZPass: THREE.ReplaceStencilOp,
       side: THREE.DoubleSide,
     });
 
@@ -558,7 +562,15 @@ export class Water {
     const areas = new Map<number, number>();
     for (const geometry of [outer, detailed]) {
       const mesh = new THREE.Mesh(geometry, this.material);
-      mesh.frustumCulled = false;
+      if (geometry === outer) {
+        // The coarse bay polygon is small, and its warped clip depth makes
+        // ordinary frustum culling unsafe.
+        mesh.frustumCulled = false;
+      } else {
+        // Water writes far depth in the vertex shader, so only the four side
+        // planes can reject a triangle block. Keep complete 128-triangle blocks.
+        mesh.intersectsFrustum = createDrawRangeCuller(mesh, 128 * 3, true);
+      }
       mesh.renderOrder = BACKGROUND_ORDER.water;
       this.surface.add(mesh);
       accumulateArea(geometry, areas);

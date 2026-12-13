@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Frustum, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Points } from 'three';
+import {
+  Frustum,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  PerspectiveCamera,
+  Points,
+  ShaderMaterial,
+} from 'three';
 import type { SharedUniforms } from '../src/environment.ts';
 import { buildRoads } from '../src/ground/roads.ts';
 import { createPark } from '../src/park.ts';
@@ -24,7 +32,8 @@ test('park lights and ground shading fade independently and only bulbs reflect',
   });
   park.updateMatrixWorld();
   const surface = park.children.find(
-    (o) => o instanceof Mesh && o.geometry.hasAttribute('aRelief'),
+    (o) =>
+      o instanceof Mesh && o.material instanceof ShaderMaterial && o.material.uniforms.uParkRelief,
   );
   const pool = park.children.find((o) => o instanceof InstancedMesh && o.material.transparent);
   const bulbs = park.children.find((o) => o instanceof Points);
@@ -55,7 +64,8 @@ test('road bounds reject a flat ribbon below the view and follow its world trans
     { scale: 1, roads: [[3, 0, -500, 0, 500, 0]], platforms: empty, water: empty },
     {} as SharedUniforms,
   );
-  const ribbon = roads.children[0];
+  const ribbon = roads.children.find((child) => child instanceof Mesh);
+  assert.ok(ribbon);
   const frustum = view(200);
   assert.ok(frustum.intersectsObject(ribbon));
   assert.equal(ribbon.intersectsFrustum(frustum), false);

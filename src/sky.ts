@@ -24,6 +24,13 @@ const PANORAMA_GUARD = 32;
 /** Extra rows around the highest visible sky pixel. */
 const PANORAMA_VERTICAL_GUARD = 10;
 const COLUMNS_PER_RADIAN = PANORAMA_WIDTH / (2 * Math.PI);
+const DOME_COLUMNS = 48;
+const DOME_ROWS = 24;
+/** North pole through the first latitude band below the horizon. */
+const DOME_GROUND_INDEX_COUNT = DOME_COLUMNS * 3 + (DOME_ROWS / 2) * DOME_COLUMNS * 6;
+const GROUND_DISC_GUARD = 250;
+const HORIZON_BAND_ANGLE = Math.PI / DOME_ROWS;
+const IDENTITY_MATRIX = new THREE.Matrix4();
 
 const PANORAMA_DIRECTION_GLSL = /* glsl */ `
 vec3 panoramaDirection(vec2 uv) {
@@ -194,6 +201,8 @@ void main() {
 
 export class Sky {
   readonly dome: THREE.Mesh;
+  private ground: THREE.Mesh | null = null;
+  private groundInradius = 0;
   private readonly panorama: THREE.WebGLRenderTarget;
   private readonly bakeScene = new THREE.Scene();
   private readonly bakeCamera = new THREE.Camera();
@@ -262,7 +271,7 @@ export class Sky {
     this.warpQuad.frustumCulled = false;
 
     this.dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1000, 48, 24),
+      new THREE.SphereGeometry(1000, DOME_COLUMNS, DOME_ROWS),
       new THREE.ShaderMaterial({
         vertexShader: domeVertex,
         fragmentShader: domeFragment,
@@ -278,6 +287,63 @@ export class Sky {
     );
     this.dome.frustumCulled = false;
     this.dome.renderOrder = BACKGROUND_ORDER.sky;
+    this.dome.onBeforeRender = (_renderer, _scene, camera) => {
+      const ground = this.ground;
+      let canUseGround = false;
+      if (
+        ground?.visible &&
+        !Array.isArray(ground.material) &&
+        ground.material.visible &&
+        ground.material.colorWrite &&
+        !('wireframe' in ground.material && ground.material.wireframe) &&
+        !ground.material.transparent &&
+        ground.material.opacity >= 1 &&
+        ground.material.alphaTest === 0 &&
+        !ground.material.alphaHash &&
+        !ground.material.alphaToCoverage &&
+        ground.material.blending === THREE.NormalBlending &&
+        ground.material.side !== THREE.BackSide &&
+        ground.geometry.groups.length === 0 &&
+        ground.geometry.drawRange.start === 0 &&
+        ground.geometry.drawRange.count >=
+          (ground.geometry.index?.count ?? ground.geometry.getAttribute('position').count) &&
+        camera.layers.test(ground.layers)
+      ) {
+        const world = camera.matrixWorld.elements;
+        const radialDistance = Math.hypot(world[12], world[14]);
+        const cameraHeight = world[13];
+        canUseGround =
+          ground.matrixWorld.equals(IDENTITY_MATRIX) &&
+          camera instanceof THREE.PerspectiveCamera &&
+          cameraHeight > camera.near &&
+          radialDistance + cameraHeight / Math.tan(HORIZON_BAND_ANGLE) <
+            this.groundInradius - GROUND_DISC_GUARD;
+      }
+      this.dome.geometry.setDrawRange(
+        0,
+        canUseGround ? DOME_GROUND_INDEX_COUNT : (this.dome.geometry.index?.count ?? Infinity),
+      );
+    };
+  }
+
+  /** Sets the opaque, circular ground that covers the lower sky at the horizon. */
+  setGround(ground: THREE.Mesh | null): void {
+    this.ground = ground;
+    this.groundInradius = 0;
+    if (ground?.geometry.type !== 'CircleGeometry') return;
+    const { radius, segments, thetaLength } = (ground.geometry as THREE.CircleGeometry).parameters;
+    if (
+      !Number.isFinite(radius) ||
+      !Number.isInteger(segments) ||
+      segments < 3 ||
+      Math.abs(thetaLength - Math.PI * 2) > 1e-6
+    )
+      return;
+    const position = ground.geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+      if (Math.abs(position.getY(i)) > 1e-4) return;
+    }
+    this.groundInradius = radius * Math.cos(Math.PI / segments);
   }
 
   /** Refreshes the cloud panorama when it is due. Call once per frame. */

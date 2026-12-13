@@ -28,15 +28,12 @@ interface ParkSurface {
 }
 
 const surfaceVertex = /* glsl */ `
-attribute float aRelief;
 varying vec3 vPos;
 varying vec2 vUv;
-varying float vRelief;
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vPos = world.xyz;
   vUv = uv;
-  vRelief = aRelief;
   gl_Position = projectionMatrix * viewMatrix * world;
   ${BACKGROUND_DEPTH_GLSL}
 }
@@ -48,10 +45,27 @@ ${HASH_GLSL}
 ${STREET_GLSL}
 uniform float uNightSky;
 uniform sampler2D uParkSurface;
+uniform sampler2D uParkRelief;
 uniform float uParkExtent;
 varying vec3 vPos;
 varying vec2 vUv;
-varying float vRelief;
+
+float relief(vec2 uv) {
+  int segments = textureSize(uParkRelief, 0).x - 1;
+  vec2 grid = clamp(uv, 0.0, 1.0) * float(segments);
+  ivec2 cell = min(ivec2(floor(grid)), ivec2(segments - 1));
+  vec2 f = grid - vec2(cell);
+  float a = texelFetch(uParkRelief, cell, 0).r;
+  float b = texelFetch(uParkRelief, cell + ivec2(0, 1), 0).r;
+  float c = texelFetch(uParkRelief, cell + ivec2(1, 1), 0).r;
+  float d = texelFetch(uParkRelief, cell + ivec2(1, 0), 0).r;
+
+  // PlaneGeometry splits each cell along the southwest-to-northeast diagonal.
+  float height = f.x + f.y <= 1.0
+    ? a * (1.0 - f.x - f.y) + b * f.y + d * f.x
+    : b * (1.0 - f.x) + c * (f.x + f.y - 1.0) + d * (1.0 - f.y);
+  return height * (255.0 / 128.0);
+}
 
 // Look back towards the moon through progressively wider bands of canopy.
 // Red minus alpha isolates actual tree shade, excluding holes and ponds.
@@ -70,6 +84,7 @@ void main() {
   vec3 cover = land.gba / land.r;
   vec2 edge = min(vUv, 1.0 - vUv);
   float dist = distance(cameraPosition, vPos);
+  if (dist >= 5200.0) discard;
   float fade = smoothstep(0.0, 0.03, min(edge.x, edge.y))
     * (1.0 - smoothstep(1800.0, 5200.0, dist));
   float grain = 0.73 + 0.36 * valueNoise(vPos.xz / 36.0)
@@ -82,7 +97,7 @@ void main() {
               + 0.25 * canopy(vUv + ray * 9.0, 2.5);
   float moon = smoothstep(0.70, 1.0, uNightSky);
   vec3 reflected = uAmbient * material * grain * cover.z
-    * mix(1.0, vRelief * (1.0 - 0.78 * shade), moon);
+    * mix(1.0, relief(vUv) * (1.0 - 0.78 * shade), moon);
   gl_FragColor = vec4(reflected, 0.46 * land.r * fade * uNightSky * (1.0 - road));
 }
 `;
@@ -150,22 +165,27 @@ function createParkSurfaces(
       Array.isArray(samples) &&
       samples.length === (segments + 1) ** 2 &&
       samples.every((sample) => Number.isInteger(sample) && sample >= 79 && sample <= 167);
-    const gridSegments = validRelief ? segments : 1;
-    const geometry = new THREE.PlaneGeometry(extent, extent, gridSegments, gridSegments);
+    const reliefSegments = validRelief ? segments : 1;
+    const reliefSamples = validRelief ? samples : [128, 128, 128, 128];
+    const reliefTexture = new THREE.DataTexture(
+      new Uint8Array(reliefSamples),
+      reliefSegments + 1,
+      reliefSegments + 1,
+      THREE.RedFormat,
+      THREE.UnsignedByteType,
+    );
+    reliefTexture.unpackAlignment = 1;
+    reliefTexture.needsUpdate = true;
+
+    const geometry = new THREE.PlaneGeometry(extent, extent);
     geometry.rotateX(-Math.PI / 2);
     const uv = geometry.getAttribute('uv');
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
-    geometry.setAttribute(
-      'aRelief',
-      new THREE.Float32BufferAttribute(
-        validRelief ? samples.map((sample) => sample / 128) : [1, 1, 1, 1],
-        1,
-      ),
-    );
     const material = new THREE.ShaderMaterial({
       uniforms: {
         ...uniforms,
         uParkSurface: { value: texture },
+        uParkRelief: { value: reliefTexture },
         uParkExtent: { value: extent },
       },
       vertexShader: surfaceVertex,
@@ -181,6 +201,9 @@ function createParkSurfaces(
       blendEquationAlpha: THREE.AddEquation,
       depthFunc: THREE.LessEqualDepth,
       depthWrite: false,
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.NotEqualStencilFunc,
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(
@@ -188,7 +211,7 @@ function createParkSurfaces(
       0,
       surface.z + ((surface.size - 1) * surface.step) / 2,
     );
-    mesh.renderOrder = BACKGROUND_ORDER.ground + 0.5;
+    mesh.renderOrder = BACKGROUND_ORDER.park;
     mesh.layers.set(MAIN_VIEW_LAYER);
     cullWhenDark(mesh, uniforms.uNightSky);
     meshes.push(mesh);
@@ -200,18 +223,25 @@ const vertex = /* glsl */ `
 uniform float uNightSky;
 varying vec3 vPos;
 varying vec3 vNormal;
+flat varying vec3 vFace;
 varying vec3 vColor;
 varying vec2 vUv;
 void main(){
   vPos = (instanceMatrix * vec4(position,1.0)).xyz;
   vNormal = normalize(mat3(instanceMatrix) * normal);
+  vFace = vec3(0.0);
   // Round the light across the crowns without adding geometry. Trunks and
   // lamp poles have a sub-metre radius and keep their cylindrical normals.
   mat3 basis = mat3(instanceMatrix);
-  if (uNightSky > 0.0 && length(basis[0]) > 1.0) {
-    vec3 scale2 = vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
-    vec3 radial = normalize(basis * (position / scale2));
-    vNormal = mix(vNormal, radial, 0.87 * uNightSky);
+  if (length(basis[0]) > 1.0) {
+    float radialWeight = 0.87 * uNightSky;
+    vFace = vNormal * (1.0 - radialWeight);
+    vNormal = vec3(0.0);
+    if (radialWeight > 0.0) {
+      vec3 scale2 = vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2]));
+      vec3 radial = normalize(basis * (position / scale2));
+      vNormal = radial * radialWeight;
+    }
   }
   vColor = instanceColor;
   vUv = uv;
@@ -226,9 +256,10 @@ ${STREET_GLSL}
 uniform float uNightSky;
 varying vec3 vPos;
 varying vec3 vNormal;
+flat varying vec3 vFace;
 varying vec3 vColor;
 void main(){
-  vec3 n = normalize(vNormal);
+  vec3 n = normalize(vFace + vNormal);
   float grain = valueNoise(vPos.xz * 0.67 + vPos.y * 0.3);
   vec3 light = uAmbient * (0.48 + 0.45 * n.y) + uKeyColor * max(dot(n,uKeyDir),0.0);
   // The blue channel stores lamp exposure separately from leaf colour.
@@ -268,6 +299,56 @@ void main(){
   gl_FragColor = vec4(vColor * spot * 0.16 * uLights * lightFog(distance(cameraPosition,vPos)),1.0);
 }
 `;
+
+/** Index crown vertices while keeping each face's provoking vertex normal. */
+function createCanopyGeometry(): THREE.BufferGeometry {
+  const source = new THREE.IcosahedronGeometry(1, 0);
+  const position = source.getAttribute('position');
+  const normal = source.getAttribute('normal');
+  if (
+    source.index ||
+    position.count % 3 !== 0 ||
+    normal.count !== position.count ||
+    position.count / 3 > 65535
+  )
+    return source;
+
+  const faceCount = position.count / 3;
+  const indexedPositions = new THREE.BufferAttribute(new Float32Array(faceCount * 3), 3);
+  const indexedNormals = new THREE.BufferAttribute(new Float32Array(faceCount * 3), 3);
+  const representative = new Map<string, number>();
+  const positionKey = (index: number) =>
+    `${position.getX(index)},${position.getY(index)},${position.getZ(index)}`;
+
+  // One vertex per triangle, taken from its last corner. Every icosahedron
+  // position occurs as a last corner, so the first two corners can reuse a
+  // position-equivalent vertex while the last retains that triangle's normal.
+  for (let face = 0; face < faceCount; face++) {
+    const sourceIndex = face * 3 + 2;
+    indexedPositions.copyAt(face, position as THREE.BufferAttribute, sourceIndex);
+    indexedNormals.copyAt(face, normal as THREE.BufferAttribute, sourceIndex);
+    const key = positionKey(sourceIndex);
+    if (!representative.has(key)) representative.set(key, face);
+  }
+
+  const indices = new Uint16Array(position.count);
+  for (let face = 0; face < faceCount; face++) {
+    const sourceIndex = face * 3;
+    const a = representative.get(positionKey(sourceIndex));
+    const b = representative.get(positionKey(sourceIndex + 1));
+    if (a === undefined || b === undefined) return source;
+    indices[sourceIndex] = a;
+    indices[sourceIndex + 1] = b;
+    indices[sourceIndex + 2] = face;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', indexedPositions);
+  geometry.setAttribute('normal', indexedNormals);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
 
 const lampVertex = /* glsl */ `
 ${ATMOSPHERE_GLSL}
@@ -413,7 +494,7 @@ function pathLight(x: number, z: number): number {
 
 export function createPark(uniforms: SharedUniforms, data: Samples): THREE.Group {
   const group = new THREE.Group();
-  const canopy = new THREE.IcosahedronGeometry(1, 0);
+  const canopy = createCanopyGeometry();
   const trunk = new THREE.CylinderGeometry(0.18, 0.31, 1, 5, 1, true);
   const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const trees = new THREE.ShaderMaterial({

@@ -64,6 +64,9 @@ export function createPost(
   const target = new THREE.WebGLRenderTarget(size.x, size.y, {
     type: THREE.HalfFloatType,
     samples: 4,
+    stencilBuffer: true,
+    resolveStencilBuffer: false,
+    storeMultisampledStencilBuffer: false,
     // The scene needs depth, but the bloom blend and final grade only use
     // colour. Keep all four colour samples and skip copying depth after each pass.
     resolveDepthBuffer: false,
@@ -75,6 +78,15 @@ export function createPost(
   const { materialHighPassFilter, separableBlurMaterials, compositeMaterial } = bloomPass;
   const horizontal = bloomPass.renderTargetsHorizontal;
   const vertical = bloomPass.renderTargetsVertical;
+  // Bloom only stores nonnegative highlight values and does not use alpha.
+  // R11F_G11F_B10F halves the bytes moved by each intermediate pass while
+  // retaining HDR range. Keep the scene target in RGBA half-float for safety.
+  if (renderer.extensions.has('EXT_color_buffer_float')) {
+    for (const target of [...horizontal, ...vertical]) {
+      target.texture.format = THREE.RGBFormat;
+      target.texture.type = THREE.UnsignedInt101111Type;
+    }
+  }
   const grade = new THREE.ShaderMaterial({
     ...GradeShader,
     uniforms: {
