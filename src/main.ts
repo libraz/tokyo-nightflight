@@ -73,16 +73,17 @@ const city = new City(
   params.get('photos') !== 'off',
   touchFirst ? HANDHELD_CACHE_BYTES : undefined,
 );
-scene.add(
-  sky.dome,
-  city.group,
+const landmarks = [
   createFerrisWheels(uniforms),
   createTokyoDome(uniforms),
   createTokyoTower(uniforms),
   createNationalDiet(uniforms),
   createDietOffices(uniforms),
   createNationalStadium(uniforms),
-);
+];
+scene.add(sky.dome, city.group, ...landmarks);
+/** Buildings, roads and vehicles; sky, ground, water and parks stay solid in wireframe. */
+const wireframeRoots: THREE.Object3D[] = [city.group, ...landmarks];
 
 let ground: Ground | null = null;
 let imagery: Imagery | null = null;
@@ -123,6 +124,7 @@ createGround(uniforms)
       loaded.traffic,
       loaded.trains,
     );
+    wireframeRoots.push(loaded.roads, loaded.bridgeTruss, loaded.traffic, loaded.trains);
     sky.setGround(loaded.plane);
     groundSettled = true;
     resize();
@@ -382,7 +384,7 @@ function frame(): void {
     }
     post.render(elapsed, environment.exposure, environment.bloom, uniforms.uNightSky.value);
   };
-  if (wireframe) wireframeView.render(scene, camera, renderFrame);
+  if (wireframe) wireframeView.render(wireframeRoots, camera, renderFrame);
   else renderFrame();
   if (renderedWireframe && !wireframe) wireframeView.release();
   renderedWireframe = wireframe;

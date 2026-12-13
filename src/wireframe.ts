@@ -10,6 +10,11 @@
  *
  * For one render each selected mesh draws a proxy geometry as line segments; meshes
  * without a line index this frame are hidden. Points and lines are left as they are.
+ * The scene's own fragment shaders colour a building's edges as dark frames and skip
+ * them under the background stencil masks, so the lines take a flat colour instead,
+ * keeping each material's vertex shader so they stay where the surfaces are drawn.
+ * Only meshes under the given roots become lines; the rest of the scene keeps its
+ * surfaces.
  */
 import * as THREE from 'three';
 
@@ -17,6 +22,23 @@ import * as THREE from 'three';
 const BUDGET_BYTES = 128 * 2 ** 20;
 /** Line-index bytes built per frame, so switching on spreads the work over frames. */
 const FRAME_BUILD_BYTES = 16 * 2 ** 20;
+
+/** Kept under the bloom threshold so a dense block of edges does not flare. */
+const LINE_COLOR = new THREE.Color(0.3, 0.68, 0.95);
+/** Lines dim towards 20% over this many metres so far blocks do not fill in. */
+const FADE_METRES = 5000;
+
+const LINE_RGB = LINE_COLOR.toArray()
+  .map((channel) => channel.toFixed(3))
+  .join(', ');
+
+const LINE_FRAGMENT = /* glsl */ `
+void main() {
+  // Under a perspective projection gl_FragCoord.w is the reciprocal of the view depth.
+  float fade = 0.2 + 0.8 * exp(-1.0 / (gl_FragCoord.w * ${FADE_METRES.toFixed(1)}));
+  gl_FragColor = vec4(vec3(${LINE_RGB}) * fade, 1.0);
+}
+`;
 
 interface Entry {
   readonly source: THREE.BufferGeometry;
@@ -84,6 +106,8 @@ function syncRanges(source: THREE.BufferGeometry, proxy: THREE.BufferGeometry): 
 
 export class WireframeView {
   private readonly entries = new Map<THREE.BufferGeometry, Entry>();
+  private readonly materials = new Map<THREE.Material, THREE.Material>();
+  private readonly basicLine = new THREE.MeshBasicMaterial({ color: LINE_COLOR });
   private readonly frustum = new THREE.Frustum();
   private readonly projection = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere();
@@ -96,12 +120,17 @@ export class WireframeView {
     return this.bytes;
   }
 
-  /** Runs `render` with visible meshes drawn as wireframes, then restores the scene. */
-  render(scene: THREE.Scene, camera: THREE.Camera, render: () => void): void {
+  /** Runs `render` with visible meshes under `roots` drawn as wireframes, then restores them. */
+  render(roots: readonly THREE.Object3D[], camera: THREE.Camera, render: () => void): void {
     this.frame++;
     const hidden: THREE.Object3D[] = [];
-    const candidates = this.collect(scene, camera, hidden);
-    const swapped: [THREE.Mesh, THREE.BufferGeometry, THREE.BufferGeometry][] = [];
+    const candidates = this.collect(roots, camera, hidden);
+    const swapped: [
+      THREE.Mesh,
+      THREE.BufferGeometry,
+      THREE.BufferGeometry,
+      THREE.Material | THREE.Material[],
+    ][] = [];
     let built = 0;
 
     for (const { mesh } of candidates) {
@@ -125,13 +154,16 @@ export class WireframeView {
       }
       entry.used = this.frame;
       syncRanges(source, entry.proxy);
-      swapped.push([mesh, source, entry.proxy]);
+      swapped.push([mesh, source, entry.proxy, mesh.material]);
     }
 
     try {
       for (const object of hidden) object.visible = false;
-      for (const [mesh, , proxy] of swapped) {
+      for (const [mesh, , proxy, material] of swapped) {
         mesh.geometry = proxy;
+        mesh.material = Array.isArray(material)
+          ? material.map((each) => this.lineMaterial(each))
+          : this.lineMaterial(material);
         const drawable = mesh as Drawable;
         drawable.isMesh = false;
         drawable.isLine = true;
@@ -139,8 +171,9 @@ export class WireframeView {
       }
       render();
     } finally {
-      for (const [mesh, source] of swapped) {
+      for (const [mesh, source, , material] of swapped) {
         mesh.geometry = source;
+        mesh.material = material;
         const drawable = mesh as Drawable;
         drawable.isMesh = true;
         delete drawable.isLine;
@@ -150,20 +183,59 @@ export class WireframeView {
     }
   }
 
-  /** Frees every line index; called when the view is switched off. */
+  /** Frees every line index and line material; called when the view is switched off. */
   release(): void {
     for (const entry of [...this.entries.values()]) this.releaseEntry(entry);
+    for (const source of [...this.materials.keys()]) this.releaseMaterial(source);
+  }
+
+  /** The flat-coloured stand-in for `source`, sharing its vertex shader and uniforms. */
+  private lineMaterial(source: THREE.Material): THREE.Material {
+    const cached = this.materials.get(source);
+    if (cached) return cached;
+    let line: THREE.Material = this.basicLine;
+    if ((source as THREE.ShaderMaterial).isShaderMaterial) {
+      const shader = source as THREE.ShaderMaterial;
+      line = new THREE.ShaderMaterial({
+        vertexShader: shader.vertexShader,
+        fragmentShader: LINE_FRAGMENT,
+        uniforms: shader.uniforms,
+        defines: shader.defines,
+        depthFunc: shader.depthFunc,
+        depthTest: shader.depthTest,
+        depthWrite: shader.depthWrite,
+      });
+    }
+    this.materials.set(source, line);
+    source.addEventListener('dispose', this.onMaterialDispose);
+    return line;
+  }
+
+  private readonly onMaterialDispose = (event: { target: THREE.Material }): void => {
+    this.releaseMaterial(event.target);
+  };
+
+  private releaseMaterial(source: THREE.Material): void {
+    const line = this.materials.get(source);
+    if (!line) return;
+    this.materials.delete(source);
+    source.removeEventListener('dispose', this.onMaterialDispose);
+    if (line !== this.basicLine) line.dispose();
   }
 
   /** Visible meshes in the camera's frustum, nearest first; the rest go to `hidden`. */
-  private collect(scene: THREE.Scene, camera: THREE.Camera, hidden: THREE.Object3D[]): Candidate[] {
+  private collect(
+    roots: readonly THREE.Object3D[],
+    camera: THREE.Camera,
+    hidden: THREE.Object3D[],
+  ): Candidate[] {
     camera.updateMatrixWorld();
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projection);
     this.cameraPosition.setFromMatrixPosition(camera.matrixWorld);
 
     const candidates: Candidate[] = [];
-    scene.traverseVisible((object) => {
+    const visit = (object: THREE.Object3D): void => {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh) return;
       // Off-screen meshes would still reach the water's mirror as solid surfaces.
@@ -186,7 +258,8 @@ export class WireframeView {
         distance = Math.max(0, this.sphere.distanceToPoint(this.cameraPosition));
       }
       candidates.push({ mesh, distance });
-    });
+    };
+    for (const root of roots) root.traverseVisible(visit);
     candidates.sort((a, b) => a.distance - b.distance);
     return candidates;
   }
