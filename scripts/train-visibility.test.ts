@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  Box3,
   BufferAttribute,
   Frustum,
   type InstancedBufferGeometry,
   Matrix4,
   type Mesh,
   PerspectiveCamera,
+  Vector3,
 } from 'three';
 import type { SharedUniforms } from '../src/environment.ts';
 import { CLASS_RAIL } from '../src/ground/data.ts';
@@ -99,6 +101,71 @@ test('a cached view covers small moves and refreshes when the far plane reaches 
   assert.equal(visible(1050), false);
   assert.equal(visible(1450), true);
   assert.equal(visible(1000), false);
+});
+
+test('long bent tracks reject empty corners and keep their arms visible in mirrored views', (t) => {
+  const empty = { positions: [], indices: [] };
+  const group = buildTrains(
+    {
+      scale: 1,
+      roads: [[CLASS_RAIL, 0, -2000, 0, 0, 0, 0, 2000]],
+      water: empty,
+      platforms: empty,
+    },
+    { uLights: { value: 1 } } as SharedUniforms,
+  );
+  const [glow, body] = group.children as Mesh<InstancedBufferGeometry>[];
+  const fullBodyCount = body.geometry.instanceCount;
+  const fullGlowCount = glow.geometry.instanceCount;
+  assert.ok(fullBodyCount > 0);
+  assert.ok(fullGlowCount > fullBodyCount);
+
+  const camera = new PerspectiveCamera(55, 1, 1, 2000);
+  const view = (x: number, z: number, y = 300) => {
+    camera.position.set(x, y, z);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(x, 0, z);
+    camera.updateMatrixWorld();
+    return new Frustum().setFromProjectionMatrix(
+      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+  };
+
+  // The route bounds include this corner, 1 km from either arm of the track.
+  const emptyCorner = view(-1000, 1000);
+  assert.ok(
+    emptyCorner.intersectsBox(new Box3(new Vector3(-2000, -100, 0), new Vector3(0, 100, 2000))),
+  );
+  const checks = t.mock.method(Frustum.prototype, 'intersectsBox');
+  assert.equal(body.intersectsFrustum(emptyCorner), false);
+  assert.equal(glow.intersectsFrustum(emptyCorner), false);
+  assert.equal(body.geometry.instanceCount, 0);
+  assert.equal(glow.geometry.instanceCount, 0);
+
+  const westArm = view(-1000, 0);
+  assert.ok(body.intersectsFrustum(westArm));
+  assert.ok(glow.intersectsFrustum(westArm));
+  assert.equal(body.geometry.instanceCount, fullBodyCount);
+  assert.equal(glow.geometry.instanceCount, fullGlowCount);
+
+  // The reflected camera reaches the same arm and can reuse the cached rows.
+  const checksBeforeMirror = checks.mock.callCount();
+  const reflectedWestArm = view(-1000, 0, -300);
+  assert.ok(body.intersectsFrustum(reflectedWestArm));
+  assert.ok(glow.intersectsFrustum(reflectedWestArm));
+  assert.equal(checks.mock.callCount(), checksBeforeMirror);
+
+  const bend = view(0, 0);
+  assert.ok(body.intersectsFrustum(bend));
+  assert.ok(glow.intersectsFrustum(bend));
+  assert.equal(body.geometry.instanceCount, fullBodyCount);
+  assert.equal(glow.geometry.instanceCount, fullGlowCount);
+
+  const southArm = view(0, 1000);
+  assert.ok(body.intersectsFrustum(southArm));
+  assert.ok(glow.intersectsFrustum(southArm));
+  assert.equal(body.geometry.instanceCount, fullBodyCount);
+  assert.equal(glow.geometry.instanceCount, fullGlowCount);
 });
 
 test('a trailing route moves headlight rows without re-uploading unchanged train bodies', () => {

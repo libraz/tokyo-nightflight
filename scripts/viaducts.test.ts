@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Mesh, Vector2 } from 'three';
+import { Frustum, Matrix4, Mesh, OrthographicCamera, Vector2 } from 'three';
 import type { SharedUniforms } from '../src/environment.ts';
 import { ROAD_WIDTH } from '../src/ground/data.ts';
 import { miterOffset } from '../src/ground/roads.ts';
@@ -61,6 +61,43 @@ test('ground-level routes do not generate bridge geometry', () => {
   assert.equal(group.children.length, 0);
 });
 
+test('isolated pier boxes share eight vertices and retain face winding and colors', () => {
+  const bridge = { path: path([0, 32], [0, 0], [10, 10]), cls: 1 };
+  const supports = getMesh(buildViaducts([bridge], [], uniforms), 'Viaduct supports');
+  const position = supports.geometry.getAttribute('position');
+  const color = supports.geometry.getAttribute('color');
+  const index = supports.geometry.getIndex();
+
+  assert.equal(supports.userData.pierCount, 1);
+  assert.ok(index);
+  assert.equal(position.count, 16, 'one pier and one cap use eight vertices each');
+  assert.equal(index.count / 3, 24, 'the pier and cap retain twelve triangles each');
+  assert.deepEqual(
+    Array.from(index.array),
+    [
+      4, 5, 6, 4, 6, 7, 0, 3, 2, 0, 2, 1, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3,
+      0, 4, 3, 4, 7, 12, 13, 14, 12, 14, 15, 8, 11, 10, 8, 10, 9, 8, 9, 13, 8, 13, 12, 9, 10, 14, 9,
+      14, 13, 10, 11, 15, 10, 15, 14, 11, 8, 12, 11, 12, 15,
+    ],
+  );
+
+  const firstColor = [color.getX(0), color.getY(0), color.getZ(0)];
+  const secondColor = [color.getX(8), color.getY(8), color.getZ(8)];
+  assert.notDeepEqual(firstColor, secondColor, 'pier and cap retain their distinct colors');
+  for (let vertex = 0; vertex < 8; vertex++) {
+    assert.deepEqual(
+      [color.getX(vertex), color.getY(vertex), color.getZ(vertex)],
+      firstColor,
+      'each pier vertex retains the pier color',
+    );
+    assert.deepEqual(
+      [color.getX(vertex + 8), color.getY(vertex + 8), color.getZ(vertex + 8)],
+      secondColor,
+      'each cap vertex retains the cap color',
+    );
+  }
+});
+
 test('parapets end at mapped junction clearance while the deck remains continuous', () => {
   const routePath = {
     ...path([0, 30, 60], [0, 0, 0], [8, 8, 8]),
@@ -104,4 +141,116 @@ test('road barriers and reflectors stop at the Shinagawa level crossing', () => 
     ...Array.from({ length: positions.count }, (_, index) => positions.getY(index)),
   );
   assert.ok(highest < 6.73, 'the crossing deck keeps vehicle and train sight lines clear');
+});
+
+test('adjacent slabs share a section only within an uninterrupted elevated span', () => {
+  const xs = [0, 10, 20, 30, 40];
+  const route = {
+    path: path(
+      xs,
+      xs.map(() => 20),
+      [2, 2, 0.3, 0.3, 2],
+    ),
+    cls: 1,
+  };
+  const deck = getMesh(buildViaducts([route], [], uniforms), 'Viaduct deck');
+  const positions = deck.geometry.getAttribute('position');
+  const indices = deck.geometry.getIndex();
+  assert.ok(indices);
+  // Three raised segments separated by one gap make five cross-sections.
+  assert.equal(positions.count, 5 * 6 + 5 * 8);
+  const perSegment = indices.count / 3;
+  assert.equal(indices.getX(5), indices.getX(perSegment));
+  assert.equal(positions.getX(indices.getX(2 * perSegment)), 30);
+
+  // The last quad of the second segment is the top of the sloping parapet.
+  const top = indices.array.slice(2 * perSegment - 6, 2 * perSegment);
+  assert.deepEqual(
+    Array.from(top, (v) => positions.getX(v)),
+    [10, 10, 20, 10, 20, 20],
+  );
+  assert.deepEqual(
+    Array.from(top, (v) => Math.round(positions.getY(v) * 100)),
+    [271, 271, 101, 271, 101, 101],
+  );
+});
+
+test('continuous girders and parapets share vertices while retaining color seams', () => {
+  const xs = [0, 10, 20, 30];
+  const route = {
+    path: path(
+      xs,
+      xs.map(() => 20),
+      xs.map(() => 8),
+    ),
+    cls: 1,
+  };
+  const deck = getMesh(buildViaducts([route], [], uniforms), 'Viaduct deck');
+  const positions = deck.geometry.getAttribute('position');
+  const colors = deck.geometry.getAttribute('color');
+  const indices = deck.geometry.getIndex();
+  assert.ok(indices);
+
+  // Each section has six slab, eight girder and eight parapet vertices.
+  // The first segment also has a diaphragm and two reflectors.
+  assert.equal(positions.count, 4 * (6 + 8 + 8) + 8 + 8);
+  assert.equal(indices.count, 240, 'sharing vertices keeps every surface triangle');
+
+  // At the lower outer corner the girder wall and underside meet, but
+  // their colors must remain independent even at a shared cross-section.
+  const seam = new Set<number>();
+  for (let i = 0; i < positions.count; i++) {
+    if (positions.getX(i) === 10 && Math.abs(positions.getY(i) - 6.42) < 1e-4) {
+      seam.add(colors.getX(i));
+    }
+  }
+  assert.equal(seam.size, 2);
+});
+
+test('the draw range follows the visible span within one viaduct chunk', () => {
+  const xs = Array.from({ length: 81 }, (_, i) => i * 16);
+  const routes = [50, 1600].map((z) => ({
+    path: path(
+      xs,
+      xs.map(() => z),
+      xs.map(() => 8),
+    ),
+    cls: 1,
+  }));
+  const group = buildViaducts(routes, [], uniforms);
+  const camera = new OrthographicCamera(-800, 800, 100, -100, 1, 500);
+  camera.up.set(0, 0, -1);
+  for (const z of [50, 1600, 50]) {
+    camera.position.set(640, 100, z);
+    camera.lookAt(640, 0, z);
+    camera.updateMatrixWorld();
+    const view = new Frustum().setFromProjectionMatrix(
+      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    for (const name of ['Viaduct deck', 'Viaduct supports']) {
+      const mesh = getMesh(group, name);
+      assert.ok(mesh.intersectsFrustum(view));
+      const { start, count } = mesh.geometry.drawRange;
+      const total = mesh.geometry.getIndex()?.count ?? 0;
+      assert.ok(count >= total / 2 && count < total);
+      assert.equal(z === 50 ? start : start + count, z === 50 ? 0 : total);
+      assert.equal(count % 3, 0);
+    }
+  }
+});
+
+test('the first slab in another chunk owns both boundary sections', () => {
+  const route = { path: path([2480, 2490, 2500, 2510], [10, 10, 10, 10], [2, 2, 2, 2]), cls: 1 };
+  const group = buildViaducts([route], [], uniforms);
+  assert.equal(group.children.length, 2);
+  for (const child of group.children) {
+    assert.ok(child instanceof Mesh);
+    const positions = child.geometry.getAttribute('position');
+    const indices = child.geometry.getIndex();
+    assert.ok(indices);
+    for (const index of indices.array) assert.ok(index < positions.count);
+    const xs = Array.from(indices.array, (index) => positions.getX(index));
+    assert.ok(xs.includes(2500));
+    assert.ok(Math.max(...xs) <= 2500 || Math.min(...xs) >= 2500);
+  }
 });

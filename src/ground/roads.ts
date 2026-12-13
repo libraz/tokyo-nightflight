@@ -131,13 +131,18 @@ vec3 roadLight(vec3 pos, float cls, float along, float x, float halfWidth, bool 
     vec2 delta = slot - index;
     vec2 dAlong = delta * spacing;
     vec2 lampX = mix(vec2(0.8), (mod(index, 2.0) * 2.0 - 1.0) * 0.86, wide) * halfWidth;
-    if (divided) lampX = vec2(-sign(seed) * mix(3.2, 4.5, isMotorway));
+    if (divided) {
+      float kerb = isMotorway > 0.5 ? min(4.5, halfWidth - 0.25) : mix(3.2, 4.5, step(5.0, halfWidth));
+      lampX = vec2(-sign(seed) * kerb);
+    }
     vec2 dSide = x - lampX;
     vec2 d2 = dAlong * dAlong;
     vec2 side2 = dSide * dSide;
     vec2 rnd = vec2(hash21(vec2(index.x, seed)), hash21(vec2(index.y, seed)));
     vec2 strength = 0.55 + 0.8 * vec2(hash11(rnd.x * 91.7 + 0.31), hash11(rnd.y * 91.7 + 0.31));
-    vec2 weight = (1.0 - smoothstep(0.72, 1.0, abs(delta))) * step(0.0, index);
+    // Divided motorway ramps can run upstream of their shared lamp origin.
+    vec2 weight = 1.0 - smoothstep(0.72, 1.0, abs(delta));
+    if (!divided || isMotorway < 0.5) weight *= step(0.0, index);
     vec2 pool = exp(-d2 / (84.0 + 62.0 * wide) - side2 / (18.0 + 16.0 * wide));
     float alongVariance = 0.55 + alongPixel * alongPixel / 12.0;
     float sideVariance = 0.28 + fwx * fwx / 12.0;
@@ -252,6 +257,9 @@ void main() {
   through *= standard;
   #endif
   // Skip the pattern only after its existing pixel fade reaches zero.
+  // Keep the shoulder outside both moving lanes on narrow trackside roads.
+  float shoulderRatio = mix(0.70, 0.89, isMotorway);
+  if (isMid > 0.5 && vRoad.w > 0.0) shoulderRatio = max(shoulderRatio, 2.76 / halfWidth);
   float paint = 0.0;
   if (isMinor < 0.5 && fwx < 0.88 && through > 0.0) {
     float centre = 1.0 - smoothstep(0.08, 0.12 + fwx, abs(x));
@@ -263,9 +271,9 @@ void main() {
       * step(abs(x), halfWidth * 0.72);
     if (vRoad.w < 0.0) {
       centre = 0.0;
-      lanes *= isMotorway * (1.0 - step(1.65, abs(x)));
+      lanes *= step(mix(5.0, 3.3, isMotorway), halfWidth) * (1.0 - step(1.65, abs(x)));
     }
-    float shoulder = abs(abs(x) - halfWidth * mix(0.70, 0.89, isMotorway));
+    float shoulder = abs(abs(x) - halfWidth * shoulderRatio);
     float margin = 1.0 - smoothstep(0.08, 0.12 + fwx, shoulder);
     paint = max(max(centre, lanes), margin * 0.80)
       * (1.0 - smoothstep(0.18, 0.88, fwx)) * through;
@@ -301,7 +309,7 @@ void main() {
 
   // The carriageway, with pavements a little brighter under the lamps.
   float edge = 1.0 - smoothstep(0.82, 1.0, abs(side));
-  float pavement = smoothstep(0.70, 0.78, abs(side)) * (1.0 - isMotorway) * openRoad;
+  float pavement = smoothstep(shoulderRatio, shoulderRatio + 0.08, abs(side)) * (1.0 - isMotorway) * openRoad;
   pavement *= standard;
   // Worn asphalt: patches and tyre tracks keep the surface from reading as a flat band.
   float wear = 1.0;
@@ -345,6 +353,20 @@ export interface Polyline {
   /** Distance from the first point, in metres. */
   along: number[];
   ys: number[];
+  /** Local carriageway changes after fitting the continuous street grade. */
+  sections?: Polyline[];
+  /** Fitted pavement extent where a separate track shares the corridor. */
+  halfWidth?: number;
+  /** Local pavement limits beside ground-level tracks. */
+  halfWidths?: Float32Array;
+  /** A narrow edge beam on a generated deck beside another route. */
+  compactDeck?: boolean;
+  /** Rail vertices with reduced overhang beside a ground-level street. */
+  compactEdges?: Set<number>;
+  /** Gap along the kerb where an elevated ramp branches off. */
+  fork?: { side: number; start: number; end: number };
+  /** Sections where the scene has no surveyed viaduct mesh. */
+  generatedDeck?: (along: number) => boolean;
   /** Travel direction when a divided carriageway has its own record. */
   direction?: number;
   /** Signed map from this record to a continuous run of motorway lights. */
@@ -357,10 +379,52 @@ export interface Polyline {
   /** Half-width at a transition to a separately mapped carriageway. */
   startHalfWidth?: number;
   endHalfWidth?: number;
+  /** Length beside the railway before the pavement widens. */
+  narrowLength?: number;
+}
+
+/** Share fitted carriageways between road geometry and moving vehicles. */
+export function* transportSections(
+  data: GroundData,
+  paths?: ReadonlyMap<number[], Polyline>,
+  nodes?: ReturnType<typeof junctions>,
+  classLimit = Infinity,
+) {
+  const inv = 1 / data.scale;
+  for (const road of data.roads) {
+    if (road[0] >= classLimit) continue;
+    const path = paths?.get(road) ?? roadPoints(road, inv, nodes?.get(road));
+    if (path.sections) {
+      for (const section of path.sections) yield { road, path: section };
+    } else yield { road, path };
+  }
 }
 
 export function roadHalfWidth(path: Polyline, cls: number): number {
+  if (path.halfWidth !== undefined) return path.halfWidth;
   return path.direction ? (cls === CLASS_MOTORWAY ? 5.2 : 4) : ROAD_WIDTH[cls] / 2;
+}
+
+/** Ease the shoulder into a narrower divided carriageway. */
+export function taperedHalfWidth(path: Polyline, i: number, nominal: number) {
+  const { along } = path;
+  let half = nominal;
+  const hold = path.narrowLength ?? 0;
+  if (path.startHalfWidth !== undefined) {
+    half = THREE.MathUtils.lerp(
+      path.startHalfWidth,
+      nominal,
+      THREE.MathUtils.smoothstep(along[i], hold, hold + 90),
+    );
+  }
+  if (path.endHalfWidth !== undefined) {
+    half = THREE.MathUtils.lerp(
+      path.endHalfWidth,
+      half,
+      THREE.MathUtils.smoothstep(along[along.length - 1] - along[i], hold, hold + 90),
+    );
+  }
+  return path.halfWidths ? Math.min(half, path.halfWidths[i]) : half;
 }
 
 /** Use the same coordinate on the road ribbon and in the vehicle path atlas. */
@@ -384,6 +448,34 @@ interface RoadRange {
   level: number;
   start: number;
   end: number;
+}
+
+/** The rail-side lanes are narrower than the default for their road class. */
+function fitTracksideStreet(path: Polyline, cls: number) {
+  const { xs, zs, along } = path;
+  const last = xs.length - 1;
+  const at = (i: number, x: number, z: number) => xs[i] === x && zs[i] === z;
+  if (cls === 2) {
+    for (const i of [0, last]) {
+      if (!at(i, -6555.5, 7348.5) || !at(last - i, -5197.5, 7793)) continue;
+      // Retain both directions and return to full width after the tracks turn away.
+      if (i === 0) path.startHalfWidth = 4;
+      else path.endHalfWidth = 4;
+      path.narrowLength = 315;
+    }
+  } else if (cls === 3) {
+    for (const i of [0, last]) {
+      if (at(i, -6441, 10725.5) && at(last - i, -7075.5, 9979)) path.halfWidth = 1.9;
+      if (!at(i, -10054, 605.5) || !at(last - i, -10482, 550.5)) continue;
+      path.halfWidth = 1.9;
+      // This unconnected edge follows the track to the map boundary. Keep
+      // the approach in place and shift only its parallel leg to the north.
+      for (let j = 0; j <= last; j++) {
+        if (xs[j] <= -10094) zs[j] -= 1.5;
+        if (j) along[j] = along[j - 1] + Math.hypot(xs[j] - xs[j - 1], zs[j] - zs[j - 1]);
+      }
+    }
+  }
 }
 
 /** Points of a road record in metres, without repeats. */
@@ -418,6 +510,8 @@ export function roadPoints(
   }
   const y = deckHeight(road[1]);
   const path: Polyline = { xs, ys: xs.map(() => y), zs, along };
+  if (road[0] === 1 && road[1] === 0) fitTramStreet(path);
+  if (road[1] === 0 && (road[0] === 2 || road[0] === 3)) fitTracksideStreet(path, road[0]);
   fitRainbowBridge(path, road[0], y);
   if (nodes && !path.direction) {
     // Index by the segment's final vertex, including across chunk boundaries.
@@ -452,17 +546,111 @@ const LOOP_PROFILE = [
   [1110, 11],
   [1340, 5],
 ];
-// Yurikamome runs between the two ramps on a separate elevated structure.
+// Signed metres along the Yurikamome tracks from the Shibaura anchorage.
+// The loop passes under itself. Z alone cannot select the correct deck.
+// In covered sections use the guideway below the roof, not the roof surface.
 const RAIL_PROFILE = [
-  [0, 46],
-  [110, 43],
-  [275, 38],
-  [490, 32],
-  [700, 28],
-  [930, 26],
-  [1120, 23],
-  [1400, 12],
+  [-4600, 19.9],
+  [-4200, 19.9],
+  [-3840, 14.2],
+  [-3690, 17.1],
+  [-3460, 18.9],
+  [-3210, 16.7],
+  [-3000, 14.2],
+  [-2800, 14.9],
+  [-2600, 15.5],
+  [-2180, 15.5],
+  [-2030, 12.2],
+  [-1830, 12.2],
+  [-1730, 14.9],
+  [-1510, 20.5],
+  [-1430, 20.8],
+  [-1350, 20.8],
+  [-1260, 24],
+  [-1140, 25.6],
+  [-950, 27.6],
+  [-780, 28.1],
+  [-500, 29.7],
+  [-400, 30.8],
+  [-280, 33.7],
+  [-175, 36.8],
+  [-65, 42.4],
+  [0, 45.8],
+  [50, 47.5],
+  [180, 48.9],
+  [275, 49.9],
+  [400, 49.3],
+  [500, 48.7],
+  [600, 47.4],
+  [725, 46.3],
+  [775, 45.5],
+  [865, 43.3],
+  [920, 41.3],
+  [1000, 36.6],
+  [1150, 29.5],
+  [1300, 21.4],
+  [1400, 17.9],
+  [1500, 16.4],
+  [1750, 14.4],
+  [1950, 11.8],
+  [2190, 11.8],
+  // The Odaiba guideway rises again above the shore roads.
+  [2260, 15.2],
+  [2360, 17.5],
+  [2620, 17.5],
+  [2840, 13.6],
+  [3230, 18.6],
+  [3330, 17.8],
+  [3550, 12.9],
+  [3800, 17.2],
+  [4150, 15],
+  [4220, 15.8],
+  [5740, 17.6],
+  [5950, 13.6],
+  [6210, 19.4],
+  [6450, 14.4],
+  [6650, 14],
+  [6810, 16.9],
+  // Ariake to Toyosu shares the road alignment. Continue above the
+  // elevated approaches across the canals and ease down to the terminus.
+  [7350, 17],
+  [8450, 17],
+  [9000, 15],
+  // Pass between the surface street and the expressway at Toyosu.
+  [9360, 10],
+  [9430, 10],
+  [9700, 13],
+  [10500, 13],
 ];
+
+function fitRainbowRail(path: Polyline, origin: number, sign: number) {
+  const { xs, ys, zs, along } = path;
+  // The tracks run 3–4 m apart, with 2.9 m wide train bodies.
+  path.halfWidth = 1.8;
+  // Add grade changes even on the single 770 m segment over the bay.
+  // Preserve every mapped vertex and the original distances used by trains.
+  for (const [distance] of RAIL_PROFILE) {
+    const s = origin + sign * distance;
+    const i = along.findIndex((value) => value >= s);
+    if (i <= 0 || along[i] - s < 0.01 || s - along[i - 1] < 0.01) continue;
+    const t = (s - along[i - 1]) / (along[i] - along[i - 1]);
+    xs.splice(i, 0, THREE.MathUtils.lerp(xs[i - 1], xs[i], t));
+    zs.splice(i, 0, THREE.MathUtils.lerp(zs[i - 1], zs[i], t));
+    along.splice(i, 0, s);
+  }
+  // Fill gaps in PLATEAU coverage without rebuilding the suspension bridge.
+  path.generatedDeck = (s) => {
+    const d = (s - origin) * sign;
+    return (d >= 4220 && d <= 5740) || d >= 6810;
+  };
+  const start = RAIL_PROFILE[0][0];
+  const end = RAIL_PROFILE[RAIL_PROFILE.length - 1][0];
+  for (let i = 0; i < along.length; i++) {
+    const d = THREE.MathUtils.clamp((along[i] - origin) * sign, start, end);
+    ys[i] = approachHeight(RAIL_PROFILE, d, end, ROAD_Y);
+  }
+}
+
 const EXPRESS_PROFILE = [
   [0, 54.5],
   [85, 52.4],
@@ -537,6 +725,83 @@ const LOWER_NORTH = [
   [625, 36.5],
 ];
 
+// On the Shibaura straight the outbound and inbound decks peel apart
+// vertically. These knots follow PLATEAU pavement heights by local Z.
+const SHIBAURA_WEST = [
+  [2576.5, 13],
+  [2786, 24.3],
+  [2864.5, 27],
+  [2939.5, 30.9],
+  [2974.5, 32.1],
+  [3130, 33.5],
+  [3310, 35.2],
+  [3579.5, 45.6],
+  [3693.5, 51.5],
+  [3740, 52.2],
+];
+const SHIBAURA_EAST = [
+  [2608, 13],
+  [2788.5, 13],
+  [2876.5, 17.5],
+  [2946.5, 20.5],
+  [3010, 21.8],
+  [3126.5, 26.7],
+  [3476.5, 40.6],
+  [3593.5, 45.1],
+  [3687.5, 49.6],
+  [3742.5, 52.1],
+];
+
+function fitShibauraDeck(path: Polyline, west: boolean): void {
+  const { xs, zs, ys, along } = path;
+  const profile = west ? SHIBAURA_WEST : SHIBAURA_EAST;
+  // The western road has one unsampled 450 m straight across the bend in grade.
+  if (west) {
+    const i = zs.findIndex((z, j) => j > 0 && (z - 3310) * (zs[j - 1] - 3310) < 0);
+    if (i > 0) {
+      const t = (3310 - zs[i - 1]) / (zs[i] - zs[i - 1]);
+      for (const values of [xs, along, ys]) {
+        values.splice(i, 0, THREE.MathUtils.lerp(values[i - 1], values[i], t));
+      }
+      zs.splice(i, 0, 3310);
+    }
+  }
+  for (let j = 0; j < zs.length; j++) {
+    if (zs[j] < profile[0][0] || zs[j] > profile[profile.length - 1][0]) continue;
+    ys[j] = approachHeight(profile, zs[j], 3800, 46);
+  }
+}
+
+// The two mapped Arakawa carriageways flank a tram reservation. A full
+// two-way arterial on each side would put the inside lanes on the tracks.
+function fitTramStreet(path: Polyline) {
+  const { xs, zs, along } = path;
+  const last = xs.length - 1;
+  const at = (i: number, x: number, z: number) => xs[i] === x && zs[i] === z;
+  for (const [x, z, endX, endZ] of [
+    [1851.5, -8267.5, 2582.5, -7855.5],
+    [2589.5, -7868.5, 1867.5, -8267.5],
+  ]) {
+    const forward = at(0, x, z) && at(last, endX, endZ);
+    if (!forward && !(at(last, x, z) && at(0, endX, endZ))) continue;
+    const direction = forward ? -1 : 1;
+    path.direction = direction;
+    path.halfWidth = 3.2;
+    const offset = new THREE.Vector2();
+    const shifted = xs.map((_, i) => {
+      // Preserve the shared side street endpoint.
+      const scale = THREE.MathUtils.smoothstep(Math.hypot(xs[i] - 2582.5, zs[i] + 7855.5), 0, 30);
+      return lanePoint(path, i, -direction * 1.9 * scale, new THREE.Vector3(), offset);
+    });
+    for (let i = 0; i <= last; i++) {
+      xs[i] = shifted[i].x;
+      zs[i] = shifted[i].z;
+      if (i) along[i] = along[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
+    }
+    return;
+  }
+}
+
 function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
   const { xs, zs, along, ys } = path;
   // The six through routes all have a long straight segment between anchorages.
@@ -549,6 +814,18 @@ function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
       Math.abs(zs[j - 1] - 3540 - 0.387 * xs[j - 1]) < 25,
   );
   if (i < 0) {
+    if (cls === CLASS_MOTORWAY) {
+      const ends = [0, xs.length - 1];
+      const at = (x: number, z: number) => ends.some((j) => xs[j] === x && zs[j] === z);
+      const auxiliary = at(506.5, 2952.5) && at(518, 3219);
+      const west = at(474, 2864.5) && at(546, 2576.5);
+      const east = at(482.5, 2876.5) && (at(528.5, 3126.5) || at(551.5, 2608));
+      if (auxiliary || west || east) {
+        if (auxiliary) path.direction = zs[0] < zs[zs.length - 1] ? -1 : 1;
+        fitShibauraDeck(path, !east);
+        return;
+      }
+    }
     // The Odaiba descent continues across an OSM layer boundary. Match
     // both carriageways at the shared vertices before easing back to grade.
     if (cls === CLASS_MOTORWAY && xs.length > 1) {
@@ -566,10 +843,15 @@ function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
   const east = xs[i] > xs[i - 1] ? i : i - 1;
   const west = east === i ? i - 1 : i;
   const sign = east - west;
+  if (cls >= CLASS_RAIL) {
+    fitRainbowRail(path, along[west], sign);
+    return;
+  }
   const express = cls === CLASS_MOTORWAY;
   // The northern carriageway carries eastbound traffic. Rail directions are unchanged.
   const north = zs[east] < 3540 + 0.387 * xs[east];
-  if (cls < CLASS_RAIL) path.direction = north ? sign : -sign;
+  path.direction = north ? sign : -sign;
+  if (!express) path.halfWidth = 3.2;
   const westStart = along[west] + (sign * (645 - xs[west])) / 0.9325;
   const eastStart = along[east] + (sign * (1375 - xs[east])) / 0.9325;
   const eastEnd = sign > 0 ? xs.length - 1 : 0;
@@ -578,11 +860,7 @@ function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
   // Interpolate the original plan coordinates and chainage at each new profile point.
   const lower = north ? LOWER_NORTH : LOWER_SOUTH;
   const centre = along[west] + (sign * (1009 - xs[west])) / 0.9325;
-  const cuts = express
-    ? DECK_PROFILE.map(([span]) => 1009 + span * 0.9325)
-    : cls < CLASS_RAIL
-      ? lower.map(([span]) => 1009 + span * 0.9325)
-      : [645];
+  const cuts = (express ? DECK_PROFILE : lower).map(([span]) => 1009 + span * 0.9325);
   for (const x of sign > 0 ? cuts.reverse() : cuts) {
     const t = (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
     if (t <= 0 || t >= 1) continue;
@@ -594,17 +872,18 @@ function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
   for (let j = 0; j < xs.length; j++) {
     const toWest = (westStart - along[j]) * sign;
     const toEast = (along[j] - eastStart) * sign;
-    if (cls >= CLASS_RAIL) {
-      ys[j] =
-        toWest > 0
-          ? approachHeight(RAIL_PROFILE, toWest, 1690, base)
-          : THREE.MathUtils.lerp(46, base, THREE.MathUtils.clamp(toEast / 880, 0, 1));
-    } else if (toWest > 0) {
+    if (toWest > 0) {
       // Outer lane travels farther round the same turn before reaching the quay.
       const run = north ? toWest * 0.93 : toWest;
       ys[j] = express
         ? approachHeight(EXPRESS_PROFILE, toWest, 710, base)
         : approachHeight(LOOP_PROFILE, run, 1590, base);
+      if (north && !express) {
+        // The outside carriageway remains higher through the lower turn.
+        ys[j] +=
+          THREE.MathUtils.smoothstep(run, 680, 900) *
+          (1 - THREE.MathUtils.smoothstep(run, 1060, 1320));
+      }
     } else if (!express) {
       const span = (along[j] - centre) * sign;
       // Rejoin the ordinary descent after the Odaiba anchorage.
@@ -617,6 +896,7 @@ function fitRainbowBridge(path: Polyline, cls: number, base: number): void {
       ys[j] = upperDeckHeight(span);
     }
   }
+  if (express && join) fitShibauraDeck(path, !north);
 }
 
 /** Shared road-edge/lane offset at a polyline join. Tight bends use a bounded miter. */
@@ -664,34 +944,78 @@ export function lanePoint(
   return target.set(path.xs[index] + normal.x, path.ys[index], path.zs[index] + normal.y);
 }
 
+// At a fork the inside kerb can cross a sibling ramp for several lamp
+// intervals. Keep the outside row until there is pavement clearance.
+function insideSiblingLane(point: THREE.Vector3, ramp: Polyline, ramps: Polyline[]): boolean {
+  for (const other of ramps) {
+    if (other === ramp) continue;
+    if (point.x > 1400 && other.lighting?.seed !== ramp.lighting?.seed) continue;
+    const { xs, ys, zs } = other;
+    const half = roadHalfWidth(other, CLASS_MOTORWAY);
+    for (let i = 1; i < xs.length; i++) {
+      const dx = xs[i] - xs[i - 1];
+      const dz = zs[i] - zs[i - 1];
+      const x = point.x - xs[i - 1];
+      const z = point.z - zs[i - 1];
+      const t = (x * dx + z * dz) / (dx * dx + dz * dz);
+      if (t < 0 || t > 1) continue;
+      if ((x - t * dx) ** 2 + (z - t * dz) ** 2 > half ** 2) continue;
+      if (Math.abs(point.y - THREE.MathUtils.lerp(ys[i - 1], ys[i], t)) < 4.5) return true;
+    }
+  }
+  return false;
+}
+
 /** Streetlights follow the same chainage, kerb and elevation as the pavement pools. */
-function bridgeFixtures(paths: Polyline[], uniforms: SharedUniforms): THREE.Group {
+function bridgeFixtures(
+  roads: { path: Polyline; cls: number }[],
+  uniforms: SharedUniforms,
+): THREE.Group {
+  const ramps = roads
+    .filter(({ path, cls }) => cls === CLASS_MOTORWAY && path.direction)
+    .map(({ path }) => path);
   const posts: number[] = [];
   const bulbs: number[] = [];
   const colors: number[] = [];
-  function fixture(x: number, y: number, z: number, height: number, warm: boolean) {
+  function fixture(x: number, y: number, z: number, height: number, coolness: number) {
     posts.push(x, y, z, x, y + height, z);
     bulbs.push(x, y + height, z);
-    if (warm) colors.push(1.4, 0.73, 0.29);
-    else colors.push(0.83, 0.9, 1.08);
+    colors.push(
+      THREE.MathUtils.lerp(1.4, 0.83, coolness),
+      THREE.MathUtils.lerp(0.73, 0.9, coolness),
+      THREE.MathUtils.lerp(0.29, 1.08, coolness),
+    );
   }
-  for (const path of paths) {
-    const { ys, along, direction } = path;
-    if (!direction) continue;
-    const upper = Math.max(...ys) > 55;
+  for (const { path, cls } of roads) {
+    const { along, direction } = path;
+    if (!direction || cls === 1) continue;
+    const upper = cls === CLASS_MOTORWAY;
     const spacing = upper ? 38 : 36;
-    const offset = -direction * (upper ? 4.5 : 3.2);
+    // The Odaiba forks share pavement until their carriageways diverge.
+    const odaibaBranch = upper && path.lighting !== undefined && path.xs[0] > 1400;
+    const offset = -direction * (upper ? Math.min(4.5, roadHalfWidth(path, cls) - 0.25) : 3.2);
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
     const normal = new THREE.Vector2();
     let i = 1;
-    for (let s = spacing / 2; s < along[along.length - 1]; s += spacing) {
+    // Half-spacing is symmetric under reversal. Shift the first pole to
+    // match the shader's inherited lamp grid, even for negative chainage.
+    const phase = roadLightDistance(path, 0) * (path.lighting?.sign ?? 1);
+    const first = THREE.MathUtils.euclideanModulo(spacing / 2 - phase, spacing);
+    for (let s = first; s < along[along.length - 1]; s += spacing) {
       while (along[i] < s) i++;
       lanePoint(path, i - 1, offset, a, normal);
       lanePoint(path, i, offset, b, normal);
       a.lerp(b, (s - along[i - 1]) / (along[i] - along[i - 1]));
-      if (a.z < 3610 || a.x > (upper ? 1640 : 550)) continue;
-      fixture(a.x, a.y, a.z, upper ? 7 : 5.5, !upper);
+      // Keep one row of poles on the shared portion of each fork.
+      if (odaibaBranch && a.x <= 1750) continue;
+      if (path.fork && s >= path.fork.start && s <= path.fork.end) continue;
+      if (path.compactDeck && a.y < 1) continue;
+      if (!upper && (a.x > 620 || a.y < 4)) continue;
+      const shibauraSplit = upper && a.x < 600 && a.z < 3225;
+      if ((shibauraSplit || odaibaBranch) && insideSiblingLane(a, path, ramps)) continue;
+      const coolness = upper ? THREE.MathUtils.smoothstep(a.y, 39, 54) : 0;
+      fixture(a.x, a.y, a.z, upper ? 7 : 5.5, coolness);
     }
   }
   for (const [x, z] of [
@@ -700,7 +1024,7 @@ function bridgeFixtures(paths: Polyline[], uniforms: SharedUniforms): THREE.Grou
     [693, 3850],
     [750, 3880],
   ])
-    fixture(x, 0, z, 11, true);
+    fixture(x, 0, z, 11, 0);
   const group = new THREE.Group();
   const poles = new THREE.BufferGeometry();
   poles.setAttribute('position', new THREE.Float32BufferAttribute(posts, 3));
@@ -775,27 +1099,12 @@ function buildRoadChunk(
 
   for (const { path, cls, start, end } of ranges) {
     const nominal = roadHalfWidth(path, cls);
-    const { xs, ys, zs, along } = path;
+    const { xs, ys, zs } = path;
     const seed = roadLampSeed(path);
     for (let i = start; i <= end; i++) {
       lampSeeds[v] = seed;
       lampSeeds[v + 1] = seed;
-      // Ease the highway shoulder into the narrower split bridge decks.
-      let half = nominal;
-      if (path.startHalfWidth !== undefined) {
-        half = THREE.MathUtils.lerp(
-          path.startHalfWidth,
-          nominal,
-          THREE.MathUtils.smoothstep(along[i], 0, 90),
-        );
-      }
-      if (path.endHalfWidth !== undefined) {
-        half = THREE.MathUtils.lerp(
-          path.endHalfWidth,
-          half,
-          THREE.MathUtils.smoothstep(along[along.length - 1] - along[i], 0, 90),
-        );
-      }
+      const half = taperedHalfWidth(path, i, nominal);
       miterOffset(path, i, half, offset);
       const position = v * 3;
       // The ground-level motorway needs the same opaque bed as its
@@ -880,11 +1189,9 @@ export function buildRoads(
   gradedPaths?: ReadonlyMap<number[], Polyline>,
   sharedNodes?: ReturnType<typeof junctions>,
 ): THREE.Group {
-  const inv = 1 / data.scale;
   let hasShibuyaCrossing = false;
   const nodes = sharedNodes ?? junctions(data);
   const chunks = new Map<string, RoadRange[]>();
-  const bridgePaths: Polyline[] = [];
   const allPaths: { path: Polyline; cls: number }[] = [];
   const appendRange = (key: string, range: RoadRange): void => {
     let chunk = chunks.get(key);
@@ -894,10 +1201,8 @@ export function buildRoads(
     }
     chunk.push(range);
   };
-  for (const road of data.roads) {
-    const path = gradedPaths?.get(road) ?? roadPoints(road, inv, nodes.get(road));
+  for (const { road, path } of transportSections(data, gradedPaths, nodes)) {
     allPaths.push({ path, cls: road[0] });
-    if (path.direction) bridgePaths.push(path);
     if (path.approaches && path.xs.some((x, i) => x === SCRAMBLE_X && path.zs[i] === SCRAMBLE_Z)) {
       hasShibuyaCrossing = true;
     }
@@ -957,7 +1262,7 @@ export function buildRoads(
     for (const range of ranges) {
       if (range.level > 0 || range.cls === CLASS_MOTORWAY) {
         decks.push(range);
-      } else if (range.path.direction && range.level === 0) {
+      } else if (range.path.direction && range.cls !== 1 && range.level === 0) {
         // Both lower carriageways are layer zero all the way through the
         // bridge. Keep the bed under the ramps but off the streets beyond.
         const { ys } = range.path;
@@ -977,6 +1282,6 @@ export function buildRoads(
     under.renderOrder = 0.5;
     group.add(under);
   }
-  group.add(bridgeFixtures(bridgePaths, uniforms));
+  group.add(bridgeFixtures(allPaths, uniforms));
   return group;
 }

@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { withinSymmetricFrustumMargin } from '../visibility.ts';
 
+function trainBounds(
+  samples: Float32Array,
+  point: THREE.Vector3,
+  first: number,
+  last: number,
+): THREE.Box3 {
+  const bounds = new THREE.Box3();
+  for (let i = first; i <= last; i++) bounds.expandByPoint(point.fromArray(samples, i * 4));
+  bounds.expandByScalar(5);
+  bounds.max.y = Math.max(bounds.max.y, -bounds.min.y);
+  bounds.min.y = -bounds.max.y;
+  return bounds;
+}
+
 /** Keep the original rows intact so a turn can bring any route back into view. */
 function instanceRows(source: Float32Array | Uint8Array, size: number) {
   const attribute = new THREE.InstancedBufferAttribute(source.slice(), size, false);
@@ -35,6 +49,8 @@ function trainRoutes(
   const samples = atlas.image.data as Float32Array;
   const point = new THREE.Vector3();
   const routes = [];
+  const chunkSegments = 48;
+  const chunkOverlap = 4;
   let bodyEnd = 0;
   let beamEnd = bodyCount;
   while (bodyEnd < bodyCount) {
@@ -47,12 +63,26 @@ function trainRoutes(
 
     // The shader clamps even the headlights to this sample range. Allow for
     // the 9 m wide glow and the roof, then include the mirrored heights too.
-    const bounds = new THREE.Box3();
-    for (let i = first; i <= last; i++) bounds.expandByPoint(point.fromArray(samples, i * 4));
-    bounds.expandByScalar(5);
-    bounds.max.y = Math.max(bounds.max.y, -bounds.min.y);
-    bounds.min.y = -bounds.max.y;
-    routes.push({ bodyStart, bodyEnd, beamStart, beamEnd, bounds, visible: true });
+    const segmentCount = last - first;
+    let bounds: THREE.Box3;
+    let chunks: THREE.Box3[] | undefined;
+    if (segmentCount > chunkSegments) {
+      chunks = [];
+      bounds = new THREE.Box3();
+      for (let start = 0; start < segmentCount; start += chunkSegments) {
+        // Four samples span about 48 m at the train atlas spacing, covering
+        // the longest car and headlight beam across each chunk boundary.
+        const sampleStart = Math.max(0, start - chunkOverlap);
+        const sampleEnd = Math.min(segmentCount, start + chunkSegments + chunkOverlap);
+        const chunk = trainBounds(samples, point, first + sampleStart, first + sampleEnd);
+        chunks.push(chunk);
+        bounds.union(chunk);
+      }
+    } else {
+      bounds = trainBounds(samples, point, first, last);
+    }
+
+    routes.push({ bodyStart, bodyEnd, beamStart, beamEnd, bounds, chunks, visible: true });
   }
   return routes;
 }
@@ -119,7 +149,15 @@ export function createTrainVisibility(
     let visibleBodyPrefix = 0;
     for (let i = 0; i < routes.length; i++) {
       const route = routes[i];
-      const visible = view.intersectsBox(route.bounds);
+      let visible = view.intersectsBox(route.bounds);
+      if (visible && route.chunks) {
+        visible = false;
+        for (const chunk of route.chunks) {
+          if (!view.intersectsBox(chunk)) continue;
+          visible = true;
+          break;
+        }
+      }
       if (route.visible !== visible) {
         route.visible = visible;
         if (firstChangedRoute < 0) firstChangedRoute = i;

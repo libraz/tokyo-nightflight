@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Mesh, MeshBasicMaterial, ShaderMaterial } from 'three';
+import { Mesh, MeshBasicMaterial, Points, ShaderMaterial, Vector3 } from 'three';
 import type { SharedUniforms } from '../src/environment.ts';
-import type { GroundData } from '../src/ground/data.ts';
+import { CLASS_MOTORWAY, type GroundData } from '../src/ground/data.ts';
 import { prepareMotorways } from '../src/ground/road-grades.ts';
-import { buildRoads, roadPoints } from '../src/ground/roads.ts';
+import {
+  buildRoads,
+  lanePoint,
+  type Polyline,
+  roadHalfWidth,
+  roadLampSeed,
+  roadLightDistance,
+  roadPoints,
+} from '../src/ground/roads.ts';
 import { buildTraffic } from '../src/ground/traffic.ts';
 
 test('both triangles keep the right junction limits across a bend and chunk seam', () => {
@@ -252,4 +260,140 @@ test('bridge lighting follows the full road bounds, including the loop and long 
   assert.equal(materials[2], materials[3]);
   assert.equal(materials[2], materials[4]);
   for (const m of materials) assert.equal(m.uniforms, uniforms);
+});
+
+test('both Odaiba approaches carry streetlights above their pavement light pools', () => {
+  const data = JSON.parse(
+    readFileSync(new URL('../public/data/ground.json', import.meta.url), 'utf8'),
+  ) as GroundData;
+  const paths = prepareMotorways(data);
+  const roads = data.roads.filter((road) => paths.get(road)?.direction);
+  const group = buildRoads({ ...data, roads }, {} as SharedUniforms, paths);
+  const bulbs: Vector3[] = [];
+  group.traverse((object) => {
+    if (!(object instanceof Points)) return;
+    const position = object.geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+      bulbs.push(new Vector3().fromBufferAttribute(position, i));
+    }
+  });
+  const rampLights = bulbs.filter((p) => p.x > 2650 && p.z > 4250);
+  assert.ok(rampLights.length > 40);
+  for (const [i, light] of rampLights.entries()) {
+    for (const other of rampLights.slice(i + 1)) {
+      assert.ok(light.distanceTo(other) > 9, 'overlapping ramps should share one row of lamps');
+    }
+  }
+  const divided = [...paths.values()].filter((path) => path.direction);
+  const indexAt = (path: Polyline, x: number, z: number) =>
+    path.xs.findIndex((px, i) => px === x && path.zs[i] === z);
+  const pathBetween = (start: [number, number], end: [number, number]) =>
+    divided.find((path) => indexAt(path, ...start) >= 0 && indexAt(path, ...end) >= 0);
+  const surveyedPairs: [[number, number], [number, number]][] = [
+    [
+      [1508, 4123],
+      [2651.5, 4246],
+    ],
+    [
+      [2573, 4115],
+      [1511, 4112],
+    ],
+    [
+      [2651.5, 4246],
+      [2545.5, 4754.5],
+    ],
+    [
+      [2651.5, 4246],
+      [3265, 4321],
+    ],
+    [
+      [2566.5, 4786.5],
+      [2573, 4115],
+    ],
+    [
+      [3244, 4292],
+      [2677.5, 4263],
+    ],
+  ];
+  const sixDecks = surveyedPairs.map(([start, end]) => {
+    const path = pathBetween(start, end);
+    assert.ok(path, `missing divided interchange path from ${start} to ${end}`);
+    assert.equal(path.direction, -1);
+    assert.equal(roadHalfWidth(path, CLASS_MOTORWAY), 5.2);
+    return path;
+  });
+  assert.equal(new Set(sixDecks).size, 6);
+
+  const assertSharedLightingPhase = (x: number, z: number, expectedPaths: number) => {
+    const connected = sixDecks.filter((path) => indexAt(path, x, z) >= 0);
+    assert.equal(connected.length, expectedPaths, `unexpected divided paths at ${x}, ${z}`);
+    const phase = roadLightDistance(connected[0], indexAt(connected[0], x, z));
+    const seed = roadLampSeed(connected[0]);
+    for (const path of connected.slice(1)) {
+      assert.ok(
+        Math.abs(roadLightDistance(path, indexAt(path, x, z)) - phase) < 0.001,
+        `lamp phase diverges at ${x}, ${z}`,
+      );
+      assert.equal(roadLampSeed(path), seed, `lamp seed diverges at ${x}, ${z}`);
+    }
+  };
+  assertSharedLightingPhase(2651.5, 4246, 3);
+  assertSharedLightingPhase(2573, 4115, 2);
+  assertSharedLightingPhase(2677.5, 4263, 2);
+
+  const branches = [
+    pathBetween([1508, 4123], [2651.5, 4246]),
+    pathBetween([2573, 4115], [1511, 4112]),
+  ];
+  assert.ok(branches.every((path): path is Polyline => path !== undefined));
+  for (const path of branches) {
+    assert.ok(path.direction);
+    let count = 0;
+    for (let i = 1; i < path.xs.length; i++) {
+      const a = roadLightDistance(path, i - 1);
+      const b = roadLightDistance(path, i);
+      // The pavement shader places each lamp halfway into a 38 m interval.
+      const first = Math.ceil(Math.min(a, b) / 38 - 0.5);
+      for (let s = (first + 0.5) * 38; s < Math.max(a, b); s += 38) {
+        const offset = -4.5 * path.direction;
+        const expected = lanePoint(path, i - 1, offset, new Vector3());
+        expected.lerp(lanePoint(path, i, offset, new Vector3()), (s - a) / (b - a));
+        if (expected.x < 1780) continue;
+        expected.y += 7;
+        assert.ok(
+          bulbs.some((p) => p.distanceTo(expected) < 0.01),
+          `missing lamp at ${expected.x}`,
+        );
+        count++;
+      }
+    }
+    assert.ok(count > 20, `only verified ${count} lamps on branch`);
+  }
+});
+
+test('Shibaura streetlights follow both outer kerbs without poles inside the auxiliary lane', () => {
+  const data = JSON.parse(
+    readFileSync(new URL('../public/data/ground.json', import.meta.url), 'utf8'),
+  ) as GroundData;
+  const paths = prepareMotorways(data);
+  const roads = data.roads.filter((road) => paths.get(road)?.direction);
+  const group = buildRoads({ ...data, roads }, {} as SharedUniforms, paths);
+  const west: number[] = [];
+  const east: number[] = [];
+  group.traverse((object) => {
+    if (!(object instanceof Points)) return;
+    const p = object.geometry.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i);
+      const z = p.getZ(i);
+      if (z < 3000 || z > 3165 || x < 495 || x > 545) continue;
+      assert.ok(x < 507 || x > 525, 'pole inside the shared pavement');
+      (x < 507 ? west : east).push(z);
+    }
+  });
+  for (const row of [west, east]) {
+    assert.ok(row.length >= 4);
+    row.sort((a, b) => a - b);
+    for (let i = 1; i < row.length; i++) assert.ok(Math.abs(row[i] - row[i - 1] - 38) < 1);
+  }
 });

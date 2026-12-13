@@ -50,6 +50,32 @@ test('long parallel traffic roads stay independently culled in the main and refl
   assert.deepEqual(reflected, main);
 });
 
+test('traffic density falls across the eastern waterfront and averages long roads by distance', (t) => {
+  t.mock.method(Math, 'random', () => 0.5);
+  const countCars = (cls: number, x0: number, z0: number, x1: number, z1: number) =>
+    buildTraffic({ ...trafficData, roads: [[cls, 0, x0, z0, x1, z1]] }, {} as SharedUniforms)
+      .geometry.attributes.aPath.count;
+  const core = countCars(1, -1200, 5000, -1200, 12000);
+  const transition = countCars(1, 750, 5000, 750, 12000);
+  const bay = countCars(1, 2200, 5000, 2200, 12000);
+  const longRoad = countCars(1, -2000, 5000, 5000, 5000);
+  const motorwayCore = countCars(0, -1200, 5000, -1200, 12000);
+  const motorwayBay = countCars(0, 2200, 5000, 2200, 12000);
+  const secondaryCore = countCars(2, -1200, 5000, -1200, 12000);
+  const secondaryBay = countCars(2, 2200, 5000, 2200, 12000);
+  const toyosu = countCars(1, 2200, 1000, 2200, 2000);
+  const central = countCars(1, -1200, 1000, -1200, 2000);
+
+  assert.ok(bay < transition);
+  assert.ok(transition < core);
+  assert.ok(bay < longRoad);
+  assert.ok(longRoad < transition);
+  assert.ok(longRoad < core * 0.8);
+  assert.ok(Math.abs(motorwayBay / motorwayCore - 0.6) < 0.01);
+  assert.ok(Math.abs(secondaryBay / secondaryCore - 0.25) < 0.01);
+  assert.equal(toyosu, central);
+});
+
 test('traffic reuses the index near the view edge and refreshes before cars enter', () => {
   const traffic = buildTraffic(trafficData, {} as SharedUniforms);
   const index = traffic.geometry.getIndex();

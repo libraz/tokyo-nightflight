@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from '../environment.ts';
 import { ATMOSPHERE_GLSL } from '../shader-chunks.ts';
-import { ROAD_WIDTH } from './data.ts';
-import { miterOffset, type Polyline } from './roads.ts';
+import { createDrawRangeCuller } from '../visibility.ts';
+import { miterOffset, type Polyline, roadHalfWidth } from './roads.ts';
 import { atShinagawaCrossing } from './shinagawa-crossings.ts';
 
 const CHUNK_SIZE = 2500;
@@ -44,7 +44,7 @@ function raised(path: Polyline, index: number): boolean {
 }
 
 function halfWidth(route: Route): number {
-  return ROAD_WIDTH[route.cls] / 2;
+  return roadHalfWidth(route.path, route.cls);
 }
 
 function normalAt(path: Polyline, index: number): [number, number] {
@@ -62,13 +62,17 @@ function offsetAt(path: Polyline, index: number, distance: number): [number, num
   return [path.xs[index] + offset.x, path.zs[index] + offset.y];
 }
 
+function pushQuad(data: VertexData, a: number, b: number, c: number, d: number): void {
+  data.indices.push(a, b, c, a, c, d);
+}
+
 function pushFace(data: VertexData, color: THREE.Color, points: [number, number, number][]): void {
   const base = data.positions.length / 3;
   for (const point of points) {
     data.positions.push(point[0], point[1], point[2]);
     data.colors.push(color.r * 255, color.g * 255, color.b * 255);
   }
-  data.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  pushQuad(data, base, base + 1, base + 2, base + 3);
 }
 
 function pushBox(
@@ -95,21 +99,92 @@ function pushBox(
   const f = corner(halfLength, -halfWidth, top);
   const g = corner(halfLength, halfWidth, top);
   const h = corner(-halfLength, halfWidth, top);
-  pushFace(data, color, [e, f, g, h]);
-  pushFace(data, color, [a, d, c, b]);
-  pushFace(data, color, [a, b, f, e]);
-  pushFace(data, color, [b, c, g, f]);
-  pushFace(data, color, [c, d, h, g]);
-  pushFace(data, color, [d, a, e, h]);
+  const base = data.positions.length / 3;
+  for (const point of [a, b, c, d, e, f, g, h]) {
+    data.positions.push(...point);
+    data.colors.push(color.r * 255, color.g * 255, color.b * 255);
+  }
+  pushQuad(data, base + 4, base + 5, base + 6, base + 7);
+  pushQuad(data, base, base + 3, base + 2, base + 1);
+  pushQuad(data, base, base + 1, base + 5, base + 4);
+  pushQuad(data, base + 1, base + 2, base + 6, base + 5);
+  pushQuad(data, base + 2, base + 3, base + 7, base + 6);
+  pushQuad(data, base + 3, base, base + 4, base + 7);
 }
 
-function pushSlabSegment(data: VertexData, route: Route, index: number): void {
+function slabSection(
+  data: VertexData,
+  path: Polyline,
+  index: number,
+  w: number,
+  top: THREE.Color,
+  side: THREE.Color,
+): number {
+  const base = data.positions.length / 3;
+  const [lx, lz] = offsetAt(path, index, -w);
+  const [rx, rz] = offsetAt(path, index, w);
+  const y = path.ys[index] - 0.08;
+  const bottom = Math.max(0.04, y - 0.92);
+  // The upper corners need separate colors for the deck and side faces.
+  data.positions.push(lx, y, lz, rx, y, rz, lx, y, lz, rx, y, rz, lx, bottom, lz, rx, bottom, rz);
+  for (const color of [top, top, side, side, side, side]) {
+    data.colors.push(color.r * 255, color.g * 255, color.b * 255);
+  }
+  return base;
+}
+
+// A girder and a parapet each meet a horizontal face at the outer corner.
+// Duplicate that corner for the two colors, but share it along the route.
+function edgeSection(
+  data: VertexData,
+  path: Polyline,
+  index: number,
+  side: number,
+  width: number,
+  girder: boolean,
+  sideColor: THREE.Color,
+  edgeColor: THREE.Color,
+): number {
+  const base = data.positions.length / 3;
+  const [x, z] = offsetAt(path, index, side * (girder ? width - 0.18 : width));
+  const [ix, iz] = offsetAt(path, index, side * (width - (girder ? 0.82 : 0.18)));
+  const y = path.ys[index];
+  const a = girder ? Math.max(0.04, y - 0.94) : y - 0.05;
+  const b = girder ? Math.max(0.04, y - 1.58) : a + 0.76;
+  data.positions.push(x, a, z, x, b, z, x, b, z, ix, b, iz);
+  for (const color of [sideColor, sideColor, edgeColor, edgeColor]) {
+    data.colors.push(color.r * 255, color.g * 255, color.b * 255);
+  }
+  return base;
+}
+
+interface SlabSegmentEnds {
+  slab: number;
+  girders: (number | undefined)[];
+  parapets: (number | undefined)[];
+}
+
+function pushSlabSegment(
+  data: VertexData,
+  route: Route,
+  index: number,
+  previous: SlabSegmentEnds | undefined,
+): SlabSegmentEnds {
   const { path, cls } = route;
   const rail = cls >= 4;
   const topColor = rail ? railTop : slabTop;
   const sideColor = rail ? railSide : slabSide;
   const edgeColor = rail ? railEdge : slabEdge;
-  const w = halfWidth(route) + 0.7;
+  // Use one width at each shared vertex so the girder and parapet taper
+  // together where the railway clears the adjacent street.
+  const half = halfWidth(route);
+  const edge0 = half + (path.compactDeck || path.compactEdges?.has(index) ? 0.3 : 0.75);
+  const edge1 = half + (path.compactDeck || path.compactEdges?.has(index + 1) ? 0.3 : 0.75);
+  const w0 = edge0 - 0.05;
+  const w1 = edge1 - 0.05;
+  const fork = path.fork;
+  const openSide =
+    fork && path.along[index] < fork.end && path.along[index + 1] > fork.start ? fork.side : 0;
   const startAlong = path.along[index];
   const endAlong = path.along[index + 1];
   const approaches = path.approaches;
@@ -124,53 +199,28 @@ function pushSlabSegment(data: VertexData, route: Route, index: number): void {
     ) &&
     !atShinagawaCrossing(path.xs[index], path.zs[index]) &&
     !atShinagawaCrossing(path.xs[index + 1], path.zs[index + 1]);
-  const top = [
-    offsetAt(path, index, -w),
-    offsetAt(path, index, w),
-    offsetAt(path, index + 1, w),
-    offsetAt(path, index + 1, -w),
-  ];
-  const topY0 = path.ys[index] - 0.08;
-  const topY1 = path.ys[index + 1] - 0.08;
-  const bottomY0 = Math.max(0.04, topY0 - 0.92);
-  const bottomY1 = Math.max(0.04, topY1 - 0.92);
-  const topPoints = top.map(
-    ([x, z], i) => [x, i < 2 ? topY0 : topY1, z] as [number, number, number],
-  );
-  const bottomPoints = top.map(
-    ([x, z], i) => [x, i < 2 ? bottomY0 : bottomY1, z] as [number, number, number],
-  );
-  pushFace(data, topColor, [topPoints[0], topPoints[1], topPoints[2], topPoints[3]]);
-  pushFace(data, sideColor, [topPoints[0], topPoints[3], bottomPoints[3], bottomPoints[0]]);
-  pushFace(data, sideColor, [topPoints[1], topPoints[2], bottomPoints[2], bottomPoints[1]]);
-  pushFace(data, sideColor, [bottomPoints[0], bottomPoints[1], bottomPoints[2], bottomPoints[3]]);
+  const start = previous?.slab ?? slabSection(data, path, index, w0, topColor, sideColor);
+  const end = slabSection(data, path, index + 1, w1, topColor, sideColor);
+  pushQuad(data, start, start + 1, end + 1, end);
+  pushQuad(data, start + 2, end + 2, end + 4, start + 4);
+  pushQuad(data, start + 3, end + 3, end + 5, start + 5);
+  pushQuad(data, start + 4, start + 5, end + 5, end + 4);
 
   // Sloped fascia girders follow the real deck corners instead of stacking
   // horizontal boxes when a bridge climbs or falls.
   const span = endAlong - startAlong;
   const meanY = (path.ys[index] + path.ys[index + 1]) * 0.5;
+  const ends: SlabSegmentEnds = { slab: end, girders: [], parapets: [] };
   if (meanY > 2.5) {
-    for (const side of [-1, 1]) {
-      const outer0 = offsetAt(path, index, side * (w - 0.18));
-      const inner0 = offsetAt(path, index, side * (w - 0.82));
-      const outer1 = offsetAt(path, index + 1, side * (w - 0.18));
-      const inner1 = offsetAt(path, index + 1, side * (w - 0.82));
-      const top0 = Math.max(0.04, path.ys[index] - 0.94);
-      const top1 = Math.max(0.04, path.ys[index + 1] - 0.94);
-      const base0 = Math.max(0.04, path.ys[index] - 1.58);
-      const base1 = Math.max(0.04, path.ys[index + 1] - 1.58);
-      pushFace(data, beamColor, [
-        [outer0[0], top0, outer0[1]],
-        [outer1[0], top1, outer1[1]],
-        [outer1[0], base1, outer1[1]],
-        [outer0[0], base0, outer0[1]],
-      ]);
-      pushFace(data, edgeColor, [
-        [outer0[0], base0, outer0[1]],
-        [outer1[0], base1, outer1[1]],
-        [inner1[0], base1, inner1[1]],
-        [inner0[0], base0, inner0[1]],
-      ]);
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const a =
+        previous?.girders[i] ??
+        edgeSection(data, path, index, side, w0, true, beamColor, edgeColor);
+      const b = edgeSection(data, path, index + 1, side, w1, true, beamColor, edgeColor);
+      pushQuad(data, a, b, b + 1, a + 1);
+      pushQuad(data, a + 2, b + 2, b + 3, a + 3);
+      ends.girders[i] = b;
     }
 
     // Cross diaphragms recur at fixed chainage and inherit the changing deck
@@ -183,6 +233,7 @@ function pushSlabSegment(data: VertexData, route: Route, index: number): void {
       const cy = THREE.MathUtils.lerp(path.ys[index], path.ys[index + 1], t);
       const [nx, nz] = normalAt(path, index);
       const [tx, tz] = [nz, -nx];
+      const w = THREE.MathUtils.lerp(w0, w1, t);
       const left0 = [cx - nx * (w - 0.7) - tx * 0.2, cz - nz * (w - 0.7) - tz * 0.2] as const;
       const right0 = [cx + nx * (w - 0.7) - tx * 0.2, cz + nz * (w - 0.7) - tz * 0.2] as const;
       const left1 = [cx - nx * (w - 0.7) + tx * 0.2, cz - nz * (w - 0.7) + tz * 0.2] as const;
@@ -210,11 +261,13 @@ function pushSlabSegment(data: VertexData, route: Route, index: number): void {
         const mx = THREE.MathUtils.lerp(path.xs[index], path.xs[index + 1], t);
         const mz = THREE.MathUtils.lerp(path.zs[index], path.zs[index + 1], t);
         const my = THREE.MathUtils.lerp(path.ys[index], path.ys[index + 1], t);
+        const parapetOffset = THREE.MathUtils.lerp(edge0, edge1, t) - 0.18;
         const [markerNx, markerNz] = normalAt(path, index);
         const [tx, tz] = [markerNz, -markerNx];
         for (const side of [-1, 1]) {
-          const x = mx + markerNx * side * (halfWidth(route) + 0.59);
-          const z = mz + markerNz * side * (halfWidth(route) + 0.59);
+          if (side === openSide) continue;
+          const x = mx + markerNx * side * (parapetOffset + 0.02);
+          const z = mz + markerNz * side * (parapetOffset + 0.02);
           pushFace(data, reflectorColor, [
             [x - tx * 0.14, my + 0.36, z - tz * 0.14],
             [x + tx * 0.14, my + 0.36, z + tz * 0.14],
@@ -226,29 +279,19 @@ function pushSlabSegment(data: VertexData, route: Route, index: number): void {
     }
   }
 
-  if (!hasParapet) return;
-  const parapetOffset = halfWidth(route) + 0.57;
-  for (const side of [-1, 1]) {
-    const p0 = offsetAt(path, index, side * parapetOffset);
-    const p1 = offsetAt(path, index + 1, side * parapetOffset);
-    const base0 = path.ys[index] - 0.05;
-    const base1 = path.ys[index + 1] - 0.05;
-    const railWidth = 0.18;
-    const q0 = offsetAt(path, index, side * (parapetOffset + railWidth));
-    const q1 = offsetAt(path, index + 1, side * (parapetOffset + railWidth));
-    pushFace(data, sideColor, [
-      [q0[0], base0, q0[1]],
-      [q1[0], base1, q1[1]],
-      [q1[0], base1 + 0.76, q1[1]],
-      [q0[0], base0 + 0.76, q0[1]],
-    ]);
-    pushFace(data, edgeColor, [
-      [p0[0], base0 + 0.76, p0[1]],
-      [q0[0], base0 + 0.76, q0[1]],
-      [q1[0], base1 + 0.76, q1[1]],
-      [p1[0], base1 + 0.76, p1[1]],
-    ]);
+  if (!hasParapet) return ends;
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? -1 : 1;
+    if (side === openSide) continue;
+    const a =
+      previous?.parapets[i] ??
+      edgeSection(data, path, index, side, edge0, false, sideColor, edgeColor);
+    const b = edgeSection(data, path, index + 1, side, edge1, false, sideColor, edgeColor);
+    pushQuad(data, a, b, b + 1, a + 1);
+    pushQuad(data, a + 3, a + 2, b + 2, b + 3);
+    ends.parapets[i] = b;
   }
+  return ends;
 }
 
 function pointDistanceToSegment(
@@ -314,11 +357,60 @@ function clearSupport(
         [path.xs[segment.index], path.zs[segment.index]],
         [path.xs[segment.index + 1], path.zs[segment.index + 1]],
       ) <=
-      ROAD_WIDTH[cls] / 2 + 2.2
+      roadHalfWidth(path, cls) + 2.2
     )
       return false;
   }
   return true;
+}
+
+function clearCrossbeam(
+  x: number,
+  y: number,
+  z: number,
+  nx: number,
+  nz: number,
+  halfSpan: number,
+  route: Route,
+  cells: Map<string, Segment[]>,
+): boolean {
+  const bottom = y - 2.2;
+  const top = y - 1.1;
+  for (let offset = -halfSpan; offset <= halfSpan; offset += 1.5) {
+    const px = x + nx * offset;
+    const pz = z + nz * offset;
+    const cell = `${Math.floor(px / SUPPORT_CELL_SIZE)},${Math.floor(pz / SUPPORT_CELL_SIZE)}`;
+    for (const segment of cells.get(cell) ?? []) {
+      const { path, cls } = segment.route;
+      if (segment.route === route) continue;
+      const segmentBottom = Math.min(path.ys[segment.index], path.ys[segment.index + 1]);
+      const segmentTop = Math.max(path.ys[segment.index], path.ys[segment.index + 1]);
+      if (segmentTop < bottom || segmentBottom > top) continue;
+      if (
+        pointDistanceToSegment(
+          px,
+          pz,
+          [path.xs[segment.index], path.zs[segment.index]],
+          [path.xs[segment.index + 1], path.zs[segment.index + 1]],
+        ) <=
+        roadHalfWidth(path, cls) + 1.05
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+function addPier(
+  data: VertexData,
+  x: number,
+  y: number,
+  z: number,
+  normal: [number, number],
+): void {
+  const tangent: [number, number] = [normal[1], -normal[0]];
+  pushBox(data, [x, y / 2, z], tangent, normal, 0.9, 0.9, 0.04, y - 0.95, pierColor);
+  pushBox(data, [x, y - 1.2, z], tangent, normal, 1.9, 1.9, y - 1.65, y - 0.86, capColor);
 }
 
 function supportAt(
@@ -332,12 +424,62 @@ function supportAt(
 ): number {
   const { path } = route;
   const [nx, nz] = normalAt(path, index);
+  if (!atShinagawaCrossing(x, z) && clearSupport(x, y, z, route, cells)) {
+    addPier(data, x, y, z, [nx, nz]);
+    return 1;
+  }
+  return 0;
+}
+
+function generatedSupportAt(
+  data: VertexData,
+  route: Route,
+  index: number,
+  x: number,
+  y: number,
+  z: number,
+  cells: Map<string, Segment[]>,
+): number {
+  if (atShinagawaCrossing(x, z)) return 0;
+  const { path } = route;
+  if (clearSupport(x, y, z, route, cells)) {
+    addPier(data, x, y, z, normalAt(path, index));
+    return 1;
+  }
+
+  const dx = path.xs[index] - path.xs[index - 1];
+  const dz = path.zs[index] - path.zs[index - 1];
+  const length = Math.hypot(dx, dz) || 1;
+  const nx = -dz / length;
+  const nz = dx / length;
   const tangent: [number, number] = [nz, -nx];
   const across: [number, number] = [nx, nz];
-  if (!atShinagawaCrossing(x, z) && clearSupport(x, y, z, route, cells)) {
-    pushBox(data, [x, y / 2, z], tangent, across, 0.9, 0.9, 0.04, y - 0.95, pierColor);
-    pushBox(data, [x, y - 1.2, z], tangent, across, 1.9, 1.9, y - 1.65, y - 0.86, capColor);
-    return 1;
+  for (const offset of [12, 17]) {
+    const left: [number, number] = [x - nx * offset, z - nz * offset];
+    const right: [number, number] = [x + nx * offset, z + nz * offset];
+    if (
+      !clearSupport(left[0], y, left[1], route, cells) ||
+      !clearSupport(right[0], y, right[1], route, cells) ||
+      !clearCrossbeam(x, y, z, nx, nz, offset + 1.05, route, cells)
+    )
+      continue;
+
+    for (const [px, pz] of [left, right]) {
+      pushBox(data, [px, y / 2, pz], tangent, across, 0.9, 0.9, 0.04, y - 1.4, pierColor);
+      pushBox(data, [px, y - 1.2, pz], tangent, across, 1.9, 1.9, y - 1.65, y - 0.86, capColor);
+    }
+    pushBox(
+      data,
+      [x, y - 1.65, z],
+      tangent,
+      across,
+      1.05,
+      offset + 1.05,
+      y - 2.2,
+      y - 1.1,
+      beamColor,
+    );
+    return 2;
   }
   return 0;
 }
@@ -350,6 +492,9 @@ function mesh(data: VertexData, name: string, material: THREE.Material): THREE.M
   geometry.setIndex(data.indices);
   geometry.computeBoundingSphere();
   const result = new THREE.Mesh(geometry, material);
+  // Trim offscreen runs within each 2.5 km chunk without splitting draw calls.
+  const cullRange = createDrawRangeCuller(result, 384 * 3);
+  result.intersectsFrustum = (frustum) => frustum.intersectsObject(result) && cullRange(frustum);
   result.name = name;
   result.renderOrder = 0.25;
   result.userData.pierCount = 0;
@@ -400,11 +545,21 @@ export function buildViaducts(
   const chunks = new Map<string, { slabs: VertexData; supports: VertexData; piers: number }>();
   for (const route of routes) {
     const { path } = route;
-    if (path.direction || path.ys.some((height) => height > 30)) continue;
+    if (
+      (path.direction && route.cls !== 1 && !path.compactDeck) ||
+      (!path.generatedDeck && path.ys.some((height) => height > 30))
+    )
+      continue;
     const last = path.xs.length - 1;
     if (last < 1) continue;
+    let previousSlabs: VertexData | undefined;
+    let previousEnd: SlabSegmentEnds | undefined;
     for (let i = 0; i < last; i++) {
-      if (!raised(path, i)) continue;
+      const midpoint = (path.along[i] + path.along[i + 1]) * 0.5;
+      if (!raised(path, i) || (path.generatedDeck && !path.generatedDeck(midpoint))) {
+        previousEnd = undefined;
+        continue;
+      }
       const x = (path.xs[i] + path.xs[i + 1]) * 0.5;
       const z = (path.zs[i] + path.zs[i + 1]) * 0.5;
       const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
@@ -413,7 +568,13 @@ export function buildViaducts(
         supports: { positions: [], colors: [], indices: [] },
         piers: 0,
       };
-      pushSlabSegment(chunk.slabs, route, i);
+      previousEnd = pushSlabSegment(
+        chunk.slabs,
+        route,
+        i,
+        previousSlabs === chunk.slabs ? previousEnd : undefined,
+      );
+      previousSlabs = chunk.slabs;
       chunks.set(key, chunk);
     }
     const length = path.along[last];
@@ -426,6 +587,7 @@ export function buildViaducts(
         (distance - path.along[index - 1]) / (path.along[index] - path.along[index - 1]),
       );
       if (y < PIER_MIN_HEIGHT) continue;
+      if (path.generatedDeck && !path.generatedDeck(distance)) continue;
       const x = THREE.MathUtils.lerp(
         path.xs[index - 1],
         path.xs[index],
@@ -442,7 +604,10 @@ export function buildViaducts(
         supports: { positions: [], colors: [], indices: [] },
         piers: 0,
       };
-      chunk.piers += supportAt(chunk.supports, route, index, x, y, z, cells);
+      const generated = path.generatedDeck?.(distance) ?? false;
+      chunk.piers += generated
+        ? generatedSupportAt(chunk.supports, route, index, x, y, z, cells)
+        : supportAt(chunk.supports, route, index, x, y, z, cells);
       chunks.set(key, chunk);
     }
   }

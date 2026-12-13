@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from '../environment.ts';
 import { ATMOSPHERE_GLSL } from '../shader-chunks.ts';
-import { CLASS_RAIL, ROAD_WIDTH } from './data.ts';
-import { type Polyline, ROAD_Y } from './roads.ts';
+import { CLASS_RAIL } from './data.ts';
+import { type Polyline, ROAD_Y, roadHalfWidth, taperedHalfWidth } from './roads.ts';
 
 interface Route {
   path: Polyline;
@@ -78,9 +78,9 @@ export function buildUnderpassLights(routes: Route[], uniforms: SharedUniforms) 
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
   for (const { path, cls } of routes) {
-    if ((cls !== 1 && cls !== 2) || path.direction) continue;
+    if (cls !== 1 && (cls !== 2 || path.direction)) continue;
     const { xs, ys, zs, along } = path;
-    const half = ROAD_WIDTH[cls] / 2;
+    const nominal = roadHalfWidth(path, cls);
     let last = -Infinity;
     for (let i = 1; i < xs.length; i++) {
       const x = xs[i - 1],
@@ -128,6 +128,11 @@ export function buildUnderpassLights(routes: Route[], uniforms: SharedUniforms) 
       for (const { s, ceiling, tx, tz, tilt } of hits) {
         if (along[i - 1] + s - last < 11) continue;
         last = along[i - 1] + s;
+        const half = THREE.MathUtils.lerp(
+          taperedHalfWidth(path, i - 1, nominal),
+          taperedHalfWidth(path, i, nominal),
+          s / length,
+        );
         for (const side of [-1, 1]) {
           // Mount the light along the soffit. Project its footprint onto
           // the sloping street rather than the plane at sea level.

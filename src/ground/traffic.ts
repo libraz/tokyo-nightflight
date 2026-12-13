@@ -11,7 +11,8 @@ import {
   roadHalfWidth,
   roadLampSeed,
   roadLightDistance,
-  roadPoints,
+  taperedHalfWidth,
+  transportSections,
 } from './roads.ts';
 import { SIGNAL_PERIOD } from './shibuya-signal.ts';
 import { GAPS_PER_CYCLE, START_DELAYS, shibuyaApproach, shibuyaClock } from './shibuya-traffic.ts';
@@ -23,7 +24,26 @@ const TRAFFIC = [
   { gap: 70, speed: 5, lanes: [1.65] },
 ];
 
+const BAY_TRAFFIC_REMAINDER = [0.6, 0.33, 0.25];
 const TRAFFIC_PATH_STEP = 3.5;
+
+function trafficDensity(centre: Polyline, cls: number, roadLength: number): number {
+  let bayLength = 0;
+  for (let i = 1; i < centre.xs.length; i++) {
+    const length = centre.along[i] - centre.along[i - 1];
+    const steps = Math.max(1, Math.ceil(length / 100));
+    for (let step = 0; step < steps; step++) {
+      const t = (step + 0.5) / steps;
+      const x = THREE.MathUtils.lerp(centre.xs[i - 1], centre.xs[i], t);
+      const z = THREE.MathUtils.lerp(centre.zs[i - 1], centre.zs[i], t);
+      const east = THREE.MathUtils.smoothstep(x, 0, 1500);
+      const south = THREE.MathUtils.smoothstep(z, 3000, 4600);
+      bayLength += (length / steps) * east * south;
+    }
+  }
+  const influence = bayLength / roadLength;
+  return 1 - influence * (1 - BAY_TRAFFIC_REMAINDER[cls]);
+}
 
 const trafficVaryings = /* glsl */ `
 // Projected metres along/across the lane, size/half-length/detail/fade,
@@ -105,27 +125,16 @@ void main() {
   }
 
   vec3 forward = normalize(p1 - p0 + vec3(1e-5, 0.0, 0.0));
-  vec3 right = normalize(vec3(-forward.z, 0.0, forward.x));
   vec3 f = mat3(viewMatrix) * forward;
-  vec3 r = mat3(viewMatrix) * right;
   // Screen-space displacement of one metre along and across the lane.
   float scale = uTrafficScale / gl_Position.w;
   vec2 forwardXY = f.xy - eye.xy * f.z / eye.z;
   vec2 axis = forwardXY * scale;
-  vec2 side = (r.xy - eye.xy * r.z / eye.z) * scale;
   float seed = hash21(vec2(aRand.x, aPath.x));
   // Keep the same vehicle silhouette along the entire path.
   float van = step(0.93, seed);
   float halfLength = mix(1.93, 2.45, seed) + 1.05 * van;
-  float halfWidth = mix(0.96, 1.04, van);
   float detail = smoothstep(0.35, 1.05, scale);
-  // Keep the sprite centre and scale fixed as the brake lamps switch on.
-  // Moving the centre would shift the headlights on the pixel grid.
-  vBeam = uLights * smoothstep(0.85, 1.7, length(axis)) * detail;
-  float shift = 2.1 * vBeam;
-  vec3 up = viewMatrix[1].xyz;
-  vUp = (up.xy - eye.xy * up.z / eye.z) * scale * mix(0.56, 0.84, van) * detail;
-  vec2 extent = abs(axis) * (halfLength + shift) + abs(side) * halfWidth + abs(vUp);
   // The length of a car resolves before the width of a lamp pair. Separate
   // the ends in screen space without widening distant or end-on traffic.
   vLampOffset = vec2(0.0);
@@ -135,31 +144,50 @@ void main() {
     vLampOffset = nose * (uLights * smoothstep(0.43, 0.92, length(nose)));
     smallSize += 1.8 * max(abs(vLampOffset.x), abs(vLampOffset.y));
   }
-  float size = mix(smallSize, 2.0 * max(extent.x, extent.y) + 4.0, detail);
-  gl_PointSize = min(64.0, size);
-  float fit = gl_PointSize / size;
-  float rearWash = 1.15 * brake * uLights * detail;
-  if (rearWash > 0.0) {
-    // Use the existing border first, then grow in whole pixel pairs.
-    rearWash *= smoothstep(0.55, 1.15, length(axis));
-    float reach = 2.0 * max(abs(axis.x), abs(axis.y)) * fit;
-    float extra = clamp(ceil(rearWash * reach - 1.5), 0.0, floor((64.0 - gl_PointSize) * 0.5));
-    gl_PointSize += 2.0 * extra;
-    rearWash = min(rearWash, (1.5 + extra) / max(0.01, reach));
+
+  vBeam = 0.0;
+  vAxes = vec4(0.0);
+  vUp = vec2(0.0);
+  gl_PointSize = min(64.0, smallSize);
+  float rearWash = 0.0;
+  if (detail > 0.0) {
+    vec3 right = normalize(vec3(-forward.z, 0.0, forward.x));
+    vec3 r = mat3(viewMatrix) * right;
+    vec2 side = (r.xy - eye.xy * r.z / eye.z) * scale;
+    float halfWidth = mix(0.96, 1.04, van);
+    // Keep the sprite centre and scale fixed as the brake lamps switch on.
+    // Moving the centre would shift the headlights on the pixel grid.
+    vBeam = uLights * smoothstep(0.85, 1.7, length(axis)) * detail;
+    float shift = 2.1 * vBeam;
+    vec3 up = viewMatrix[1].xyz;
+    vUp = (up.xy - eye.xy * up.z / eye.z) * scale * mix(0.56, 0.84, van) * detail;
+    vec2 extent = abs(axis) * (halfLength + shift) + abs(side) * halfWidth + abs(vUp);
+    float size = mix(smallSize, 2.0 * max(extent.x, extent.y) + 4.0, detail);
+    gl_PointSize = min(64.0, size);
+    float fit = gl_PointSize / size;
+    rearWash = 1.15 * brake * uLights * detail;
+    if (rearWash > 0.0) {
+      // Use the existing border first, then grow in whole pixel pairs.
+      rearWash *= smoothstep(0.55, 1.15, length(axis));
+      float reach = 2.0 * max(abs(axis.x), abs(axis.y)) * fit;
+      float extra = clamp(ceil(rearWash * reach - 1.5), 0.0, floor((64.0 - gl_PointSize) * 0.5));
+      gl_PointSize += 2.0 * extra;
+      rearWash = min(rearWash, (1.5 + extra) / max(0.01, reach));
+    }
+    // Keep both lamp pairs inside the sprite even on tall, high-DPI displays.
+    gl_Position.xy += forwardXY * (shift * fit) * vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+    // A point has a single depth. Test the near edge of the chassis so the
+    // road cannot cut through the closer bumper on sloping or foreshortened lanes.
+    float reachZ = abs(f.z) * halfLength + abs(r.z) * halfWidth;
+    float nearW = max(0.1, gl_Position.w - reachZ * detail * fit);
+    gl_Position.z += projectionMatrix[3][2] * (gl_Position.w / nearW - 1.0);
+    vAxes = vec4(axis, side) * fit;
+    vUp *= fit;
   }
   float dist = length(eye);
   float facing = dot(forward, (cameraPosition - world) / dist);
   float fade = smoothstep(0.0, 14.0, min(distanceAlong, aPath.z - distanceAlong)) * lightFog(dist);
-  // Keep both lamp pairs inside the sprite even on tall, high-DPI displays.
-  gl_Position.xy += forwardXY * (shift * fit) * vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
-  // A point has a single depth. Test the near edge of the chassis so the
-  // road cannot cut through the closer bumper on sloping or foreshortened lanes.
-  float reachZ = abs(f.z) * halfLength + abs(r.z) * halfWidth;
-  float nearW = max(0.1, gl_Position.w - reachZ * detail * fit);
-  gl_Position.z += projectionMatrix[3][2] * (gl_Position.w / nearW - 1.0);
-  vAxes = vec4(axis, side) * fit;
   vBody = vec4(gl_PointSize, halfLength, detail, fade);
-  vUp *= fit;
   vShape = van;
   float bridgeTraffic = rainbowBridgeDeck(world - vec3(0.0, 0.9, 0.0)) * uLights;
   float paint = mix(0.055, 0.86, smoothstep(0.22, 0.91, hash11(seed * 45.8)));
@@ -310,6 +338,7 @@ class TrafficPathAtlas {
 
   add(
     path: Polyline,
+    cls: number,
     laneOffset: number,
     reverse: boolean,
     junction: number,
@@ -329,7 +358,14 @@ class TrafficPathAtlas {
       while (capacity < required) capacity *= 2;
       this.pathPoints = new Float64Array(capacity);
     }
-    lanePoint(path, first, laneOffset, previous, normal);
+    // Keep outer lanes inside the taper at the tram reservation.
+    const laneAt = (i: number) => {
+      if (cls !== 1 || (path.startHalfWidth === undefined && path.endHalfWidth === undefined))
+        return laneOffset;
+      const edge = taperedHalfWidth(path, i, roadHalfWidth(path, cls));
+      return Math.sign(laneOffset) * Math.min(Math.abs(laneOffset), edge - 1.1);
+    };
+    lanePoint(path, first, laneAt(first), previous, normal);
     this.pathPoints[0] = previous.x;
     this.pathPoints[1] = previous.y;
     this.pathPoints[2] = previous.z;
@@ -348,7 +384,7 @@ class TrafficPathAtlas {
     let totalLength = 0;
     let point = 1;
     for (let i = first + stride; i >= 0 && i < n; i += stride) {
-      lanePoint(path, i, laneOffset, current, normal);
+      lanePoint(path, i, laneAt(i), current, normal);
       const pointOffset = point * 4;
       this.pathPoints[pointOffset] = current.x;
       this.pathPoints[pointOffset + 1] = current.y;
@@ -448,7 +484,6 @@ export function buildTraffic(
   uniforms: SharedUniforms,
   gradedPaths?: ReadonlyMap<number[], Polyline>,
 ): THREE.Points {
-  const inv = 1 / data.scale;
   const atlas = new TrafficPathAtlas();
   const pathAttr: number[] = [];
   const randAttr: number[] = [];
@@ -460,10 +495,13 @@ export function buildTraffic(
   const point = new THREE.Vector3();
   const trafficCellByKey = new Map<string, number>();
 
-  for (const road of data.roads) {
+  for (const { road, path: centre } of transportSections(
+    data,
+    gradedPaths,
+    undefined,
+    TRAFFIC.length,
+  )) {
     const cls = road[0];
-    if (cls >= TRAFFIC.length) continue;
-    const centre = gradedPaths?.get(road) ?? roadPoints(road, inv);
     if (centre.xs.length < 2) continue;
     const roadLength = centre.along[centre.along.length - 1];
     if (roadLength < 60) continue;
@@ -476,17 +514,21 @@ export function buildTraffic(
     const widthCm = Math.round(roadHalfWidth(centre, cls) * 100) * (centre.direction ? -1 : 1);
     const firstCar = pathAttr.length / 4;
     const { gap, speed, lanes } = TRAFFIC[cls];
-    const perDirection = roadLength / gap;
+    const perDirection = (roadLength / gap) * trafficDensity(centre, cls, roadLength);
     for (const direction of centre.direction ? [centre.direction] : [1, -1]) {
       const count = Math.floor(perDirection) + (Math.random() < perDirection % 1 ? 1 : 0);
       if (!count) continue;
       const directionPaths: (PathSpan & { offsetCm: number; stop: number; group: number })[] = [];
-      // The bridge data already separates the two carriageways.
-      const offsets = centre.direction ? (cls === CLASS_MOTORWAY ? [-1.65, 1.65] : [0]) : lanes;
+      // Only the wider one-way decks have room for a second lane.
+      const offsets = centre.direction
+        ? Math.abs(widthCm) >= (cls === CLASS_MOTORWAY ? 330 : 500)
+          ? [-1.65, 1.65]
+          : [0]
+        : lanes;
       for (const offset of offsets) {
         // (−z, x) is the right-hand normal in this east/south coordinate frame.
         const signedOffset = -direction * offset;
-        const lanePath = atlas.add(centre, signedOffset, direction < 0, junction);
+        const lanePath = atlas.add(centre, cls, signedOffset, direction < 0, junction);
         if (lanePath)
           directionPaths.push({ ...lanePath, offsetCm: Math.round(signedOffset * 100) });
       }

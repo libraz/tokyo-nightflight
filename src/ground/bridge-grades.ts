@@ -1,9 +1,11 @@
 import { MathUtils } from 'three';
 import { CLASS_MOTORWAY, CLASS_RAIL, type GroundData, HEADER } from './data.ts';
+import { fitDividedStreets, fitWasedaBend } from './divided-streets.ts';
 import type { junctions } from './junctions.ts';
 import { prepareMotorways } from './road-grades.ts';
 import { type Polyline, ROAD_Y, roadPoints } from './roads.ts';
 import { type CrossingStation, shinagawaCrossingStations } from './shinagawa-crossings.ts';
+import { fitTracksideWidths } from './trackside-widths.ts';
 
 interface Edge {
   cls: number;
@@ -267,7 +269,10 @@ function joinStreets(
 
 export function prepareTransport(data: GroundData, nodes: ReturnType<typeof junctions>) {
   const paths = prepareMotorways(data);
-  if (!data.bridges?.length) return paths;
+  if (!data.bridges?.length) {
+    fitTracksideWidths(data, paths, nodes);
+    return paths;
+  }
   const layer = bridgeIndex(data);
   const railLayerAt = railClearance(data);
   for (const road of data.roads) {
@@ -296,19 +301,65 @@ export function prepareTransport(data: GroundData, nodes: ReturnType<typeof junc
           if (below < level) decks = Math.max(decks, below + 1);
         }
       }
-      const y = ROAD_Y + 6.5 * decks;
+      // The monorail shares this long edge with a 16.5 m expressway.
+      // Use the same eased approaches as other spans on both tracks.
+      const north = path.zs[vertex] < path.zs[vertex - 1] ? vertex : vertex - 1;
+      const south = north === vertex ? vertex - 1 : vertex;
+      const aboveExpressway =
+        road[0] === CLASS_RAIL &&
+        level === 3 &&
+        path.zs[north] === 5816 &&
+        ((path.xs[north] === 6 && path.xs[south] === -87.5 && path.zs[south] === 6959.5) ||
+          (path.xs[north] === 9.5 && path.xs[south] === -83 && path.zs[south] === 6960));
+      const y = aboveExpressway ? 22.8 : ROAD_Y + 6.5 * decks;
       const last = spans.at(-1);
       if (last && last.end === start && last.y === y) last.end = end;
       else spans.push({ start, end, y });
     }
     if (!path || path.direction) continue;
     const crossings = shinagawaCrossingStations(path, road[0]);
+    // At the west bend of the Waseda reservation the road passes under
+    // both tracks. Constrain the approaches before joining side streets.
+    if (road[0] === 1) {
+      const west = path.xs.findIndex((x, i) => x === -3659 && path.zs[i] === -4698);
+      const east = path.xs.findIndex((x, i) => x === -3525 && path.zs[i] === -4622.5);
+      if (west >= 0 && east >= 0)
+        crossings.push({
+          along: path.along[west] + Math.sign(east - west) * 29,
+          halfLength: 19,
+          height: ROAD_Y,
+        });
+    } else if (road[0] === CLASS_RAIL) {
+      const terminus = path.xs.findIndex((x, i) => x === -3002.5 && path.zs[i] === -4427);
+      if (terminus >= 0) {
+        // The short terminal stub and the returning tracks share a bed.
+        crossings.push({ along: path.along[terminus], halfLength: 32, height: ROAD_Y });
+        for (let i = 0; i < path.xs.length; i++) {
+          if (
+            (path.xs[i] === -3635 && path.zs[i] === -4674.5) ||
+            (path.xs[i] === -3627.5 && path.zs[i] === -4672.5)
+          )
+            crossings.push({ along: path.along[i], halfLength: 16, height: 6.8 });
+        }
+      }
+    }
     if (spans.length || crossings.length)
       paths.set(
         road,
         grade(path, spans, road[0] >= CLASS_RAIL, railLayerAt, crossings, nodes.get(road)),
       );
   }
+  for (const [road, path] of paths) if (road[0] === 1) fitWasedaBend(path);
   joinStreets(data, paths, nodes);
+  fitDividedStreets(paths);
+  // The short two-lane link beside the Odaiba guideway is only 6.2 m
+  // from the track centre. Reserve room for its kerb and the railway slab.
+  for (const [road, path] of paths) {
+    if (road[0] !== 2) continue;
+    const at = (x: number, z: number) =>
+      (path.xs[0] === x && path.zs[0] === z) || (path.xs.at(-1) === x && path.zs.at(-1) === z);
+    if (at(2344, 4187) && at(2492, 4409.5)) path.halfWidth = 3.1;
+  }
+  fitTracksideWidths(data, paths, nodes);
   return paths;
 }
