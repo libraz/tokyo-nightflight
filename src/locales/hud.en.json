@@ -23,21 +23,23 @@
       "music": "Background music starts with the flight. The button at the bottom right stops it.",
       "flashing": "Contains flashing lights.",
       "fiction": "The terrain and buildings come from real data, but parts of the city are dramatised and differ from the real streets."
-    }
+    },
+    "source": "Source code on GitHub"
   },
   "stats": {
     "altitude": "Altitude",
     "speed": "Speed"
   },
   "hint": {
-    "look": "Drag — look around",
-    "speed": "Scroll — speed",
-    "pause": "Space — pause",
-    "time": "T — daylight",
-    "reset": "Double-click — reset view",
-    "hud": "H — hide text",
-    "wireframe": "W — wireframe rendering",
-    "pinch": "Pinch — speed"
+    "look": { "input": "Drag", "action": "look around" },
+    "speed": { "input": "Scroll", "action": "speed" },
+    "pause": { "input": "Space", "action": "pause" },
+    "time": { "input": "T", "action": "daylight" },
+    "reset": { "input": "Double-click", "action": "reset view" },
+    "hud": { "input": "H", "action": "hide text" },
+    "wireframe": { "input": "W", "action": "wireframe rendering" },
+    "pinch": { "input": "Pinch", "action": "speed" },
+    "format": "{{input}} — {{action}}"
   },
   "music": {
     "on": "♫ ON",
@@ -55,11 +57,21 @@
   },
   "menu": {
     "label": "Menu",
-    "controls": "Controls",
-    "debug": "Debug",
     "data": "Data",
+    "licenses": "Licences",
     "language": "Language",
-    "speed": "Speed"
+    "speed": "Speed",
+    "tabs": {
+      "flight": "Flight",
+      "controls": "Controls",
+      "about": "About"
+    },
+    "views": "Debug views",
+    "source": {
+      "body": "All of this demo’s source code is on GitHub under the MIT License, free to read and reuse.",
+      "repo": "libraz/tokyo-nightflight",
+      "label": "View the source code on GitHub"
+    }
   },
   "credit": {
     "short": "Data: PLATEAU (MLIT Japan) · © OpenStreetMap contributors · GSI Japan",

@@ -1,6 +1,7 @@
 /**
  * @file On-screen text: the district being overflown, flight readout, key hints,
- * the menu holding controls, data credits and languages, and the opening card.
+ * the tabbed menu (flight settings, controls, and the source, credits and languages),
+ * and the opening card.
  *
  * The opening card is the start screen until it is pressed, then the loading screen
  * until the first view has settled. Nothing heavy loads before the press.
@@ -48,6 +49,11 @@ const AREAS: Area[] = [
 
 /** Locale keys under `hint`, in the order they are listed; touch has no keys to press. */
 const HINTS = touchFirst ? ['pinch'] : ['look', 'speed', 'pause', 'reset', 'hud'];
+/** Every input the menu's controls tab lists, as locale keys under `hint`. */
+const CONTROLS = ['look', 'reset', 'speed', 'pause', 'time', 'hud', 'wireframe'];
+/** Menu tabs, as locale keys under `menu.tabs`; touch has only its one gesture, listed by the speed. */
+const TABS = touchFirst ? ['flight', 'about'] : ['flight', 'controls', 'about'];
+const REPO_URL = 'https://github.com/libraz/tokyo-nightflight';
 /** Speed change per press of the menu's slower and faster buttons. */
 const SPEED_STEP = 1.25;
 /** Slider resolution; the slider maps onto the speed range logarithmically, like the buttons step it. */
@@ -90,6 +96,9 @@ const LINK_ICONS = {
 } as const;
 type LinkIcon = keyof typeof LINK_ICONS;
 const EXTERNAL_ICON = '<path d="M5 11 11 5M6.5 5H11v4.5"/>';
+/** GitHub's mark, the one brand glyph among the line icons. */
+const GITHUB_PATH =
+  'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z';
 
 /** Data sources credited in the menu: locale key under `credit`, the page it links to, its icon. */
 const CREDITS: [key: string, url: string, icon: LinkIcon][] = [
@@ -237,6 +246,31 @@ function lineIcon(paths: string, className: string): Element {
   );
 }
 
+function githubMark(className: string): Element {
+  return svg(
+    `<svg xmlns="http://www.w3.org/2000/svg" class="${className}" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="${GITHUB_PATH}"/></svg>`,
+  );
+}
+
+/** A link to the repository, opening in a new tab. */
+function repoLink(className: string): HTMLAnchorElement {
+  const node = link('', REPO_URL);
+  node.className = className;
+  node.target = '_blank';
+  node.rel = 'noopener';
+  return node;
+}
+
+/** An input and what it does: the key or gesture as a keycap, then the action. */
+function inputHint(key: string): HTMLElement {
+  const node = element('span', 'hud-menu-input');
+  node.append(
+    element('kbd', 'hud-kbd', t(`hint.${key}.input`)),
+    element('span', '', t(`hint.${key}.action`)),
+  );
+  return node;
+}
+
 /** A menu link opening in a new tab: icon, the source's name over what it provides, and an arrow. */
 function sourceLink(key: string, url: string, icon: LinkIcon): HTMLAnchorElement {
   const node = link('', url);
@@ -265,17 +299,22 @@ function list(className: string, items: HTMLElement[]): HTMLElement {
   return node;
 }
 
-/** A labelled on/off switch row; `onChange` receives the new state. */
+/** A labelled on/off switch row with its keyboard shortcut; `onChange` receives the new state. */
 function toggleControl(
   checkbox: HTMLInputElement,
   label: HTMLElement,
+  shortcut: HTMLElement,
   onChange: (enabled: boolean) => void,
 ): HTMLElement {
   checkbox.type = 'checkbox';
   checkbox.setAttribute('role', 'switch');
   checkbox.addEventListener('change', () => onChange(checkbox.checked));
   const node = element('label', 'hud-menu-toggle');
-  node.append(label, checkbox, element('span', 'hud-menu-switch'));
+  label.className = 'hud-menu-toggle-label';
+  node.append(label);
+  // Touch has no keyboard to press it on.
+  if (!touchFirst) node.append(shortcut);
+  node.append(checkbox, element('span', 'hud-menu-switch'));
   return node;
 }
 
@@ -288,9 +327,9 @@ function readoutItem(label: HTMLElement, value: HTMLElement, unit: string): HTML
   return row;
 }
 
-function section(title: string, body: HTMLElement): HTMLElement {
+function section(title: string, ...body: HTMLElement[]): HTMLElement {
   const node = element('section', 'hud-menu-section');
-  node.append(element('h2', 'hud-menu-heading', title), body);
+  node.append(element('h2', 'hud-menu-heading', title), ...body);
   return node;
 }
 
@@ -338,6 +377,7 @@ export class Hud {
   private readonly notesList = element('ul', 'overlay-notes-list');
   private readonly overlayLanguages = element('ul', 'overlay-languages');
   private readonly overlayCredit = element('p', 'overlay-credit');
+  private readonly overlaySourceLabel = element('span', 'overlay-source-label');
   private loadingStage = '';
   private number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
   private readonly musicButton = element('button', 'hud-music-button');
@@ -353,11 +393,18 @@ export class Hud {
   private flightSpeed = 0;
   private paused = false;
   private readonly menu = element('div', 'hud-menu');
+  private readonly menuTabs: HTMLButtonElement[] = [];
+  private readonly menuPanels: HTMLElement[] = [];
+  /** Index into TABS; kept while the menu is closed, so it reopens where it was left. */
+  private menuTab = 0;
+  private readonly menuRepo = repoLink('hud-menu-repo');
   private readonly wireframeCheckbox = document.createElement('input');
   private readonly wireframeLabel = element('span', '');
+  private readonly wireframeKey = element('kbd', 'hud-kbd');
   private readonly wireframeControl: HTMLElement;
   private readonly daylightCheckbox = document.createElement('input');
   private readonly daylightLabel = element('span', '');
+  private readonly daylightKey = element('kbd', 'hud-kbd');
   private readonly daylightControl: HTMLElement;
   private music: HTMLAudioElement | null = null;
   // The music button answers its own press; starting here too would have its click pause again.
@@ -391,11 +438,13 @@ export class Hud {
     this.wireframeControl = toggleControl(
       this.wireframeCheckbox,
       this.wireframeLabel,
+      this.wireframeKey,
       actions.setWireframe,
     );
     this.daylightControl = toggleControl(
       this.daylightCheckbox,
       this.daylightLabel,
+      this.daylightKey,
       actions.setDaytime,
     );
     for (const [button, factor] of [
@@ -504,8 +553,15 @@ export class Hud {
     const action = element('div', 'overlay-action');
     action.append(this.startButton, loading);
 
+    const source = repoLink('overlay-source');
+    source.append(
+      githubMark('overlay-source-mark'),
+      this.overlaySourceLabel,
+      lineIcon(EXTERNAL_ICON, 'overlay-source-external'),
+    );
+
     const body = element('div', 'overlay-body');
-    body.append(mark, this.overlaySub, this.overlayTitle, this.overlayLead, action);
+    body.append(mark, this.overlaySub, this.overlayTitle, this.overlayLead, action, source);
     const notes = element('section', 'overlay-notes');
     notes.append(this.notesHeading, this.notesList);
     const copyright = element('p', 'overlay-copyright', COPYRIGHT);
@@ -534,7 +590,15 @@ export class Hud {
   /** Writes every piece of text in the current language; runs again when it changes. */
   private translate(): void {
     this.number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
-    this.hints.replaceChildren(...HINTS.map((key) => element('li', '', t(`hint.${key}`))));
+    this.hints.replaceChildren(
+      ...HINTS.map((key) =>
+        element(
+          'li',
+          '',
+          t('hint.format', { input: t(`hint.${key}.input`), action: t(`hint.${key}.action`) }),
+        ),
+      ),
+    );
     this.loadingProgress.setAttribute('aria-label', t('loading.label'));
     this.overlaySub.textContent = t('subtitle');
     this.overlayTitle.textContent = t('title');
@@ -554,8 +618,13 @@ export class Hud {
     this.overlayLanguages.setAttribute('aria-label', t('menu.language'));
     if (this.loadingStage) this.overlayStatus.textContent = t(`loading.${this.loadingStage}`);
     this.overlayCredit.textContent = t('credit.short');
-    this.daylightLabel.textContent = t('hint.time');
-    this.wireframeLabel.textContent = t('hint.wireframe');
+    this.overlaySourceLabel.textContent = t('intro.source');
+    this.daylightLabel.textContent = t('hint.time.action');
+    this.daylightKey.textContent = t('hint.time.input');
+    this.wireframeLabel.textContent = t('hint.wireframe.action');
+    this.wireframeKey.textContent = t('hint.wireframe.input');
+    this.menuRepo.setAttribute('aria-label', t('menu.source.label'));
+    this.menuRepo.title = t('menu.source.label');
     this.speedLabel.textContent = t('menu.speed');
     this.speedSlider.setAttribute('aria-label', t('menu.speed'));
     this.altitudeReadoutLabel.textContent = t('stats.altitude');
@@ -626,12 +695,56 @@ export class Hud {
     this.setMenuOpen(false);
   }
 
-  /** Wires the menu button, Escape and outside presses to open and close the menu. */
+  /**
+   * Builds the menu's tabs and panels, and wires the menu button, Escape and outside presses
+   * to open and close it. The tab row sits at the bottom, by the button, so it stays under the
+   * pointer while the panel above changes height.
+   */
   private buildMenu(corner: HTMLElement): void {
     this.menuButton.setAttribute('type', 'button');
     this.menuButton.setAttribute('aria-controls', MENU_ID);
     this.menuButton.append(element('span', 'hud-menu-bar'), element('span', 'hud-menu-bar'));
     this.menu.id = MENU_ID;
+
+    const panels = element('div', 'hud-menu-panels');
+    const tablist = element('div', 'hud-menu-tabs');
+    tablist.setAttribute('role', 'tablist');
+    TABS.forEach((name, index) => {
+      const tab = element('button', 'hud-menu-tab') as HTMLButtonElement;
+      const panel = element('div', 'hud-menu-panel');
+      tab.type = 'button';
+      tab.id = `${MENU_ID}-tab-${name}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', `${MENU_ID}-panel-${name}`);
+      tab.addEventListener('click', () => this.selectTab(index));
+      panel.id = `${MENU_ID}-panel-${name}`;
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      this.menuTabs.push(tab);
+      this.menuPanels.push(panel);
+    });
+    tablist.append(...this.menuTabs);
+    panels.append(...this.menuPanels);
+    tablist.addEventListener('keydown', (event) => {
+      const last = TABS.length - 1;
+      // Arrows wrap around the row, as in any tab list.
+      const targets: Record<string, number> = {
+        ArrowRight: (this.menuTab + 1) % TABS.length,
+        ArrowLeft: (this.menuTab + last) % TABS.length,
+        Home: 0,
+        End: last,
+      };
+      const next = targets[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      this.selectTab(next);
+      this.menuTabs[next].focus();
+    });
+    this.menuRepo.append(githubMark('hud-menu-repo-mark'));
+    const nav = element('div', 'hud-menu-nav');
+    nav.append(tablist, this.menuRepo);
+    this.menu.append(panels, nav);
+    this.selectTab(this.menuTab);
     this.setMenuOpen(false);
 
     this.menuButton.addEventListener('click', () => this.setMenuOpen(this.menu.inert));
@@ -645,26 +758,68 @@ export class Hud {
     });
   }
 
+  /** Shows one tab's panel; switches at once, as a control used this often should. */
+  private selectTab(index: number): void {
+    this.menuTab = index;
+    this.menuTabs.forEach((tab, i) => {
+      const selected = i === index;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      this.menuPanels[i].hidden = !selected;
+    });
+  }
+
+  /** Writes each tab's label and its panel's contents in the current language. */
   private fillMenu(): void {
-    const controls = HINTS.map((key) => element('span', '', t(`hint.${key}`)));
-    const sources = element('div', '');
-    sources.append(
-      list(
-        'hud-menu-links',
-        CREDITS.map(([key, url, icon]) => sourceLink(key, url, icon)),
-      ),
-      list('hud-menu-links hud-menu-licenses', [sourceLink(...NOTICES)]),
+    TABS.forEach((name, i) => {
+      this.menuTabs[i].textContent = t(`menu.tabs.${name}`);
+      this.menuPanels[i].replaceChildren(...this.menuPanel(name));
+    });
+  }
+
+  private menuPanel(name: string): HTMLElement[] {
+    if (name === 'flight') {
+      // The speed control carries its own label, so it needs no heading.
+      const speed = element('div', 'hud-menu-section');
+      speed.append(this.speedControl);
+      if (touchFirst) speed.append(inputHint('pinch'));
+      return [
+        speed,
+        section(
+          t('menu.views'),
+          list('hud-menu-toggles', [this.daylightControl, this.wireframeControl]),
+        ),
+      ];
+    }
+    if (name === 'controls') {
+      return [list('hud-menu-inputs', CONTROLS.map(inputHint))];
+    }
+    const card = repoLink('hud-menu-oss');
+    const head = element('span', 'hud-menu-oss-head');
+    head.append(
+      githubMark('hud-menu-oss-mark'),
+      element('span', 'hud-menu-oss-repo', t('menu.source.repo')),
+      lineIcon(EXTERNAL_ICON, 'hud-menu-oss-external'),
     );
-    const choices = this.languageLinks(() => this.menu);
-    this.menu.replaceChildren(
-      section(t('menu.controls'), list('hud-menu-controls', [...controls, this.speedControl])),
+    card.append(head, element('span', 'hud-menu-oss-body', t('menu.source.body')));
+    return [
+      card,
       section(
-        t('menu.debug'),
-        list('hud-menu-controls', [this.daylightControl, this.wireframeControl]),
+        t('menu.language'),
+        list(
+          'hud-menu-languages',
+          this.languageLinks(() => this.menu),
+        ),
       ),
-      section(t('menu.data'), sources),
-      section(t('menu.language'), list('hud-menu-languages', choices)),
-    );
+      section(
+        t('menu.data'),
+        list(
+          'hud-menu-links',
+          CREDITS.map(([key, url, icon]) => sourceLink(key, url, icon)),
+        ),
+      ),
+      section(t('menu.licenses'), list('hud-menu-links', [sourceLink(...NOTICES)])),
+    ];
   }
 
   private async switchLanguage(code: string, container: () => HTMLElement): Promise<void> {

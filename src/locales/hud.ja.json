@@ -23,21 +23,23 @@
       "music": "開始すると BGM が流れます。右下のボタンで止められます。",
       "flashing": "点滅する光の表現が含まれます。",
       "fiction": "地形と建物は実在のデータに基づきますが、演出のため実際の街並みと異なる部分があります。"
-    }
+    },
+    "source": "GitHub でソースコードを公開中"
   },
   "stats": {
     "altitude": "高度",
     "speed": "速度"
   },
   "hint": {
-    "look": "ドラッグ ― 見まわす",
-    "speed": "ホイール ― 速度",
-    "pause": "スペース ― 一時停止",
-    "time": "T ― 昼表示",
-    "reset": "ダブルクリック ― 視点を戻す",
-    "hud": "H ― 表示切替",
-    "wireframe": "W ― ワイヤーフレーム表示",
-    "pinch": "ピンチ ― 速度"
+    "look": { "input": "ドラッグ", "action": "見まわす" },
+    "speed": { "input": "ホイール", "action": "速度" },
+    "pause": { "input": "スペース", "action": "一時停止" },
+    "time": { "input": "T", "action": "昼表示" },
+    "reset": { "input": "ダブルクリック", "action": "視点を戻す" },
+    "hud": { "input": "H", "action": "表示切替" },
+    "wireframe": { "input": "W", "action": "ワイヤーフレーム表示" },
+    "pinch": { "input": "ピンチ", "action": "速度" },
+    "format": "{{input}} ― {{action}}"
   },
   "music": {
     "on": "♫ ON",
@@ -55,11 +57,21 @@
   },
   "menu": {
     "label": "メニュー",
-    "controls": "操作",
-    "debug": "デバッグ",
     "data": "データ",
+    "licenses": "ライセンス",
     "language": "言語",
-    "speed": "速度"
+    "speed": "速度",
+    "tabs": {
+      "flight": "飛行",
+      "controls": "操作",
+      "about": "情報"
+    },
+    "views": "デバッグ表示",
+    "source": {
+      "body": "このデモのソースコードはすべて GitHub で公開しています。MIT ライセンスで、自由に読んだり使ったりできます。",
+      "repo": "libraz/tokyo-nightflight",
+      "label": "GitHub でソースコードを見る"
+    }
   },
   "credit": {
     "short": "データ: 国土交通省 PLATEAU ・ © OpenStreetMap contributors ・ 国土地理院",

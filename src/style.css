@@ -296,11 +296,11 @@ canvas:active {
   position: absolute;
   right: 0;
   bottom: calc(100% + 12px);
-  width: min(320px, calc(100vw - 2 * var(--edge)));
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100vw - 2 * var(--edge)));
   max-height: calc(100dvh - 2 * var(--edge) - 56px);
-  padding: 4px 20px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border: 1px solid var(--hairline);
   border-radius: 18px;
   background: rgb(8 10 16 / 0.8);
@@ -330,6 +330,109 @@ canvas:active {
     visibility 0s;
 }
 
+.hud-menu-panels {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Tabs along the bottom, by the menu button; the panel above grows upward, so they never move. */
+.hud-menu-nav {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.hud-menu-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 999px;
+  background: rgb(244 240 232 / 0.05);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+/* The full 44px row is the hit area; the selected pill is drawn inside it. */
+.hud-menu-tab {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 0.15s ease,
+    transform 0.32s var(--ease-pop);
+}
+
+.hud-menu-tab::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  z-index: -1;
+  border-radius: 999px;
+}
+
+.hud-menu-tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hud-menu-tab[aria-selected="true"]::before {
+  background: rgb(244 240 232 / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(244 240 232 / 0.24);
+}
+
+.hud-menu-tab:active {
+  transform: scale(0.95);
+  transition-duration: 0.09s;
+}
+
+.hud-menu-tab:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.hud-menu-repo {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.2s ease,
+    transform 0.32s var(--ease-pop);
+}
+
+.hud-menu-repo-mark {
+  width: 20px;
+  height: 20px;
+  fill: currentcolor;
+}
+
+.hud-menu-repo:active {
+  transform: scale(0.9);
+  transition-duration: 0.09s;
+}
+
 .hud-menu-section {
   padding: 16px 0;
 }
@@ -353,14 +456,58 @@ canvas:active {
   list-style: none;
 }
 
-.hud-menu-controls li {
-  padding: 3px 0;
+.hud-menu-toggles li {
+  padding: 2px 0;
+}
+
+.hud-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--hairline);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: rgb(244 240 232 / 0.06);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* Inputs in one column of keycaps, so the actions line up beside them. */
+.hud-menu-inputs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+  padding: 16px 0;
+  font-size: 13px;
+}
+
+.hud-menu-inputs li,
+.hud-menu-inputs .hud-menu-input {
+  display: contents;
+}
+
+.hud-menu-inputs .hud-kbd {
+  justify-self: start;
+}
+
+/* Touch lists its one gesture under the speed it changes. */
+.hud-menu-section > .hud-menu-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  color: var(--ink-dim);
 }
 
 .hud-menu-speed {
   display: grid;
   gap: 6px;
-  margin-top: 4px;
 }
 
 .hud-menu-speed-head {
@@ -490,12 +637,17 @@ canvas:active {
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   min-height: 40px;
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.hud-menu-toggle-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
 }
 
 /* The native checkbox stays for semantics and keyboard; the switch beside it is drawn. */
@@ -621,11 +773,69 @@ canvas:active {
   color: var(--ink-dim);
 }
 
-/* The software licences are not a data source; a hairline sets them apart. */
-.hud-menu-licenses {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--hairline);
+/* The source card: the code is public, said once, plainly, with the way to it. */
+.hud-menu-oss {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgb(244 240 232 / 0.06);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.2s ease,
+    transform 0.32s var(--ease-pop);
+}
+
+.hud-menu-oss-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.hud-menu-oss-mark {
+  width: 18px;
+  height: 18px;
+  fill: currentcolor;
+}
+
+.hud-menu-oss-body {
+  font-size: 12px;
+  line-height: 1.75;
+  color: rgb(244 240 232 / 0.8);
+  line-break: strict;
+  word-break: auto-phrase;
+  text-wrap: pretty;
+}
+
+:lang(en) .hud-menu-oss-body {
+  line-height: 1.55;
+}
+
+.hud-menu-oss-repo {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hud-menu-oss-external {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--ink-dim);
+}
+
+.hud-menu-oss:active {
+  transform: scale(0.98);
+  transition-duration: 0.09s;
 }
 
 .hud-menu-languages {
@@ -662,6 +872,19 @@ canvas:active {
 }
 
 @media (hover: hover) {
+  .hud-menu-tab:hover {
+    color: var(--ink);
+  }
+
+  .hud-menu-oss:hover,
+  .hud-menu-repo:hover {
+    background-color: rgb(244 240 232 / 0.12);
+  }
+
+  .hud-menu-oss:hover .hud-menu-oss-external {
+    color: var(--ink);
+  }
+
   .hud-menu-links a:hover {
     background: rgb(244 240 232 / 0.08);
   }
@@ -920,6 +1143,66 @@ canvas:active {
   }
 }
 
+/* Secondary to the start button: a quiet line saying the code is open, and where. */
+.overlay-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  min-height: 44px;
+  margin-top: 12px;
+  color: rgb(244 240 232 / 0.72);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 0.2s ease,
+    opacity 0.24s var(--ease-in),
+    visibility 0.24s,
+    transform 0.32s var(--ease-pop);
+}
+
+.overlay-source-mark {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  fill: currentcolor;
+}
+
+.overlay-source-external {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.overlay-source:active {
+  transform: scale(0.97);
+  transition-duration: 0.09s;
+}
+
+.overlay-source:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+@media (hover: hover) {
+  .overlay-source:hover {
+    color: var(--ink);
+  }
+
+  .overlay-source:hover .overlay-source-label {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
 .overlay-loading {
   opacity: 0;
   visibility: hidden;
@@ -1004,6 +1287,7 @@ canvas:active {
 
 /* Loading: the reading matter steps back and the warning lights mark activity. */
 .overlay:not([data-phase="intro"]) .overlay-start,
+.overlay:not([data-phase="intro"]) .overlay-source,
 .overlay:not([data-phase="intro"]) .overlay-lead,
 .overlay:not([data-phase="intro"]) .overlay-notes,
 .overlay:not([data-phase="intro"]) .overlay-languages {
@@ -1189,6 +1473,7 @@ canvas:active {
   }
 
   .overlay[data-phase="intro"] .overlay-body > :nth-child(5),
+  .overlay[data-phase="intro"] .overlay-body > :nth-child(6),
   .overlay[data-phase="intro"] .overlay-notes {
     animation-delay: 0.16s;
   }
@@ -1257,7 +1542,9 @@ canvas:active {
   }
 
   .overlay-start,
-  .overlay-start:active {
+  .overlay-start:active,
+  .overlay-source,
+  .overlay-source:active {
     transform: none;
     transition:
       opacity 0.15s linear,
