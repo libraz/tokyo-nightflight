@@ -31,11 +31,11 @@ Tokyo Night Flight flies a camera over central Tokyo at night, in your browser. 
 ## Screenshots
 
 <p align="center">
-  <a href="docs/images/rainbow-bridge.jpg"><img src="docs/images/rainbow-bridge.jpg" width="49%" alt="Moonlight over Rainbow Bridge and Tokyo Bay"></a>
-  <a href="docs/images/tokyo-skytree.jpg"><img src="docs/images/tokyo-skytree.jpg" width="49%" alt="Tokyo Skytree illuminated in blue above the city"></a>
+  <a href="docs/images/rainbow-bridge.jpg"><img src="docs/images/rainbow-bridge.jpg" width="49%" alt="Rainbow Bridge lit in rainbow colours under the moon over Tokyo Bay"></a>
+  <a href="docs/images/tokyo-skytree.jpg"><img src="docs/images/tokyo-skytree.jpg" width="49%" alt="Tokyo Skytree lit in gold above the Sumida River"></a>
   <br>
-  <a href="docs/images/shinjuku.jpg"><img src="docs/images/shinjuku.jpg" width="49%" alt="The high-rises of Shinjuku at night"></a>
-  <a href="docs/images/tokyo-tower-day.jpg"><img src="docs/images/tokyo-tower-day.jpg" width="49%" alt="Tokyo Tower and Shiba Park in daylight"></a>
+  <a href="docs/images/shinjuku.jpg"><img src="docs/images/shinjuku.jpg" width="49%" alt="The high-rises of Shinjuku and the dark gardens of Shinjuku Gyoen at night"></a>
+  <a href="docs/images/wireframe.jpg"><img src="docs/images/wireframe.jpg" width="49%" alt="Rainbow Bridge and the waterfront in the wireframe view"></a>
 </p>
 
 ## Getting started

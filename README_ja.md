@@ -31,11 +31,11 @@ Tokyo Night Flight（東京夜間飛行）は、夜の東京都心の上空を�
 ## スクリーンショット
 
 <p align="center">
-  <a href="docs/images/rainbow-bridge.jpg"><img src="docs/images/rainbow-bridge.jpg" width="49%" alt="月明かりの下、東京湾に架かるレインボーブリッジ"></a>
-  <a href="docs/images/tokyo-skytree.jpg"><img src="docs/images/tokyo-skytree.jpg" width="49%" alt="夜の街に青く浮かぶ東京スカイツリー"></a>
+  <a href="docs/images/rainbow-bridge.jpg"><img src="docs/images/rainbow-bridge.jpg" width="49%" alt="月明かりの東京湾に虹色に灯るレインボーブリッジ"></a>
+  <a href="docs/images/tokyo-skytree.jpg"><img src="docs/images/tokyo-skytree.jpg" width="49%" alt="隅田川の向こうに金色に灯る東京スカイツリー"></a>
   <br>
-  <a href="docs/images/shinjuku.jpg"><img src="docs/images/shinjuku.jpg" width="49%" alt="新宿の高層ビル街の夜景"></a>
-  <a href="docs/images/tokyo-tower-day.jpg"><img src="docs/images/tokyo-tower-day.jpg" width="49%" alt="昼の東京タワーと芝公園"></a>
+  <a href="docs/images/shinjuku.jpg"><img src="docs/images/shinjuku.jpg" width="49%" alt="新宿の高層ビル街と夜の新宿御苑"></a>
+  <a href="docs/images/wireframe.jpg"><img src="docs/images/wireframe.jpg" width="49%" alt="ワイヤーフレーム表示のレインボーブリッジと湾岸"></a>
 </p>
 
 ## はじめに
