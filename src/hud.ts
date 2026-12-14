@@ -93,13 +93,23 @@ const LOADING_STAGES: [from: number, key: string][] = [
   [5, 'city'],
   [95, 'settle'],
 ];
-/** Tower-style callout shown above each loading stage, by stage key; `done` is the lift-off. */
+/** Cockpit callout above each loading stage, by stage key, then the two of the take-off itself. */
 const CALLOUTS: Record<string, string> = {
   ground: 'TAXI',
   city: 'TAKEOFF ROLL',
-  settle: 'V1 · ROTATE',
-  done: 'POSITIVE CLIMB',
+  settle: 'V1',
+  rotate: 'ROTATE',
+  airborne: 'POSITIVE RATE',
 };
+/**
+ * The cut from the card to the flight, in ms from lift-off. The card dissolves over
+ * `.overlay[data-phase="done"]`'s transition (1.2s delay, 2.2s), the letterbox opens once it
+ * has gone, and the HUD comes up last.
+ */
+const CUT_DISSOLVE_END_MS = 3400;
+const CUT_BARS_OPEN_MS = 1400;
+const CUT_HUD_DELAY_MS = 4000;
+const CUT_HUD_FADE_MS = 900;
 /** One runway light and the gap after it, in px; the light row scrolls by this much per cycle. */
 const RUNWAY_LIGHT_PERIOD = 18;
 /** Time for one light period to pass at playback rate 1. */
@@ -114,14 +124,14 @@ const ROLL_EASE_SECONDS = 1.2;
 const ROLL_EASE_MAX_STEP = 0.1;
 /** Lift-off length, and how far ahead of and above its parked spot the plane ends, in px. */
 const LIFTOFF_MS = 2000;
-const LIFTOFF_RUN = 190;
-const LIFTOFF_CLIMB = 40;
+const LIFTOFF_RUN = 260;
+const LIFTOFF_CLIMB = 70;
 /** Fractions of the lift-off where the nose starts up and where the wheels leave the runway. */
 const LIFTOFF_ROTATE = 0.12;
 const LIFTOFF_UNSTICK = 0.34;
 /** Pitch held on the runway after rotation, and the extra taken on in the climb, in degrees. */
 const LIFTOFF_PITCH_ROTATE = 11;
-const LIFTOFF_PITCH_CLIMB = 6;
+const LIFTOFF_PITCH_CLIMB = 9;
 const LIFTOFF_STEPS = 32;
 /** Side view of an airliner facing right, on a 24×10 box with the wheels on the bottom edge. */
 const PLANE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 10" aria-hidden="true" focusable="false">
@@ -245,6 +255,8 @@ export class Hud {
   private readonly loadingCallout = element('span', 'overlay-callout');
   private readonly runwayLights = element('span', 'overlay-runway-lights');
   private readonly plane = element('span', 'overlay-plane');
+  /** Cinema bars over the first shot of the flight; drawn only while their opening plays. */
+  private readonly letterbox = element('div', 'letterbox');
   /** Scrolls the runway lights; null until loading starts, or under reduced motion. */
   private runwayRoll: Animation | null = null;
   private rollRate = ROLL_RATE_START;
@@ -359,7 +371,8 @@ export class Hud {
     // The controls behind the opening card take no focus until it has gone.
     this.root.inert = true;
     this.translate();
-    parent.append(this.root, this.overlay);
+    this.letterbox.append(element('span', ''), element('span', ''));
+    parent.append(this.root, this.letterbox, this.overlay);
     this.startButton.focus();
 
     this.areaBlock.addEventListener('transitionend', () => this.swapArea());
@@ -640,11 +653,28 @@ export class Hud {
   reveal(): void {
     this.setLoadingProgress(100);
     this.overlay.dataset.phase = 'done';
-    this.setCallout('done');
+    this.setCallout('rotate');
+    window.setTimeout(() => this.setCallout('airborne'), LIFTOFF_UNSTICK * LIFTOFF_MS);
     this.rollTarget = ROLL_RATE_LIFTOFF;
     if (moving()) {
       this.plane.animate(liftoffFrames(), { duration: LIFTOFF_MS, fill: 'forwards' });
+      // Letterboxed until the card has dissolved, then opened out to the full frame.
+      for (const bar of this.letterbox.children) {
+        bar.animate([{ transform: 'scaleY(1)' }, { transform: 'scaleY(0)' }], {
+          duration: CUT_BARS_OPEN_MS,
+          delay: CUT_DISSOLVE_END_MS,
+          easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+          fill: 'backwards',
+        });
+      }
     }
+    // The readout and controls arrive once the shot has settled.
+    this.root.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: CUT_HUD_FADE_MS,
+      delay: moving() ? CUT_HUD_DELAY_MS : CUT_DISSOLVE_END_MS,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      fill: 'backwards',
+    });
     // The card is gone once its fade ends; nothing is left to scroll.
     this.overlay.addEventListener('transitionend', (event) => {
       if (event.target !== this.overlay) return;
@@ -653,7 +683,10 @@ export class Hud {
     });
     this.overlay.inert = true;
     this.root.inert = false;
-    window.setTimeout(() => this.hints.classList.add('is-hidden'), HINT_VISIBLE_MS);
+    window.setTimeout(
+      () => this.hints.classList.add('is-hidden'),
+      CUT_HUD_DELAY_MS + HINT_VISIBLE_MS,
+    );
   }
 
   update(camera: THREE.PerspectiveCamera, speed: number): void {

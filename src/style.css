@@ -13,6 +13,7 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
 * {
@@ -514,11 +515,30 @@ canvas:active {
     visibility 1.8s;
 }
 
-.overlay[data-phase="done"] {
-  opacity: 0;
-  visibility: hidden;
-  /* The card holds a moment so the lift-off is seen before it fades. */
-  transition-delay: 0.35s;
+/* Cinema bars over the opening shot; the scale is only ever set by their opening animation. */
+.letterbox {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.letterbox span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 12svh;
+  background: #05060a;
+  transform: scaleY(0);
+}
+
+.letterbox span:first-child {
+  top: 0;
+  transform-origin: top;
+}
+
+.letterbox span:last-child {
+  bottom: 0;
+  transform-origin: bottom;
 }
 
 /* A frame from the flight, darkened toward the text column and the foot. */
@@ -776,10 +796,10 @@ canvas:active {
 }
 
 /* Loading: the reading matter steps back and the warning lights mark activity. */
-.overlay[data-phase="loading"] .overlay-start,
-.overlay[data-phase="loading"] .overlay-lead,
-.overlay[data-phase="loading"] .overlay-notes,
-.overlay[data-phase="loading"] .overlay-languages {
+.overlay:not([data-phase="intro"]) .overlay-start,
+.overlay:not([data-phase="intro"]) .overlay-lead,
+.overlay:not([data-phase="intro"]) .overlay-notes,
+.overlay:not([data-phase="intro"]) .overlay-languages {
   opacity: 0;
   visibility: hidden;
   transition:
@@ -788,10 +808,51 @@ canvas:active {
 }
 
 /* Visible at once, so the fade runs on the compositor while startup holds the main thread. */
-.overlay[data-phase="loading"] .overlay-loading {
+.overlay:not([data-phase="intro"]) .overlay-loading {
   opacity: 1;
   visibility: visible;
   transition: opacity 0.28s var(--ease-out) 0.12s;
+}
+
+/*
+ * The cut to the flight: the text leaves first, then the card dissolves into the live view as
+ * its photo pushes in. The 1.2s + 2.2s here is CUT_DISSOLVE_END_MS in hud.ts.
+ */
+.overlay[data-phase="done"] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 2.2s var(--ease-in-out) 1.2s,
+    visibility 0s 3.4s;
+}
+
+.overlay[data-phase="done"] .overlay-body > :not(.overlay-action),
+.overlay[data-phase="done"] .overlay-notes,
+.overlay[data-phase="done"] .overlay-foot {
+  opacity: 0;
+  translate: 0 -10px;
+  transition:
+    opacity 0.6s var(--ease-in),
+    translate 0.6s var(--ease-in);
+}
+
+.overlay[data-phase="done"] .overlay-sub {
+  transition-delay: 0.08s;
+}
+
+.overlay[data-phase="done"] .overlay-title {
+  transition-delay: 0.16s;
+}
+
+.overlay[data-phase="done"] .overlay-notes,
+.overlay[data-phase="done"] .overlay-foot {
+  transition-delay: 0.24s;
+}
+
+/* Pushes on with the dissolve; `scale` composes with the loading drift on `transform`. */
+.overlay[data-phase="done"] .overlay-photo {
+  scale: 1.14;
+  transition: scale 3s var(--ease-in-out);
 }
 
 .overlay-callout {
@@ -899,7 +960,7 @@ canvas:active {
     animation: tower 2.4s ease-in-out infinite;
   }
 
-  .overlay[data-phase="loading"] .overlay-photo {
+  .overlay:not([data-phase="intro"]) .overlay-photo {
     animation: approach 40s var(--ease-out) forwards;
   }
 
@@ -990,6 +1051,14 @@ canvas:active {
     transition:
       opacity 0.15s linear,
       visibility 0.15s;
+  }
+
+  .overlay[data-phase="done"] .overlay-photo,
+  .overlay[data-phase="done"] .overlay-body > :not(.overlay-action),
+  .overlay[data-phase="done"] .overlay-notes,
+  .overlay[data-phase="done"] .overlay-foot {
+    scale: none;
+    translate: none;
   }
 
   .hud-area,
