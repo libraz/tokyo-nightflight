@@ -168,8 +168,6 @@ const PROFILE_BY_GML_ID = new Map(Object.entries(BUILDING_PROFILES));
 const MIN_LANDMARK_HEIGHT = Math.min(...LANDMARKS.map((mark) => mark.minHeight));
 const UNKNOWN_TOWER_HEIGHT = 45;
 
-/** Screen-space error in pixels a tile may show before its children are loaded. */
-const ERROR_TARGET = 20;
 const LOD_REFERENCE_HEIGHT = 900;
 /** Tilesets are re-evaluated in rotation, this many frames per full round. */
 const UPDATE_GROUPS = 3;
@@ -214,6 +212,8 @@ export interface TileBudget {
   readonly downloads: number;
   /** Tiles parsed at once, and Draco decoder workers; each parse holds its decoded buffers. */
   readonly parses: number;
+  /** Screen-space error in pixels a tile may show before its children are loaded. */
+  readonly errorTarget: number;
 }
 
 /** Desktop browsers: the loader's own queue defaults. */
@@ -221,16 +221,20 @@ export const DESKTOP_TILE_BUDGET: TileBudget = {
   cacheBytes: 2.4 * 2 ** 30,
   downloads: 25,
   parses: 5,
+  errorTarget: 20,
 };
 
 /**
  * Phones and tablets, whose browsers close a tab far sooner than a desktop's. Fewer
  * downloads and parses in flight keep tiles not yet counted by the cache from piling up.
+ * At an error target of 20 dense districts filled the cache and it refused the tiles in
+ * view; 30 cut the mean holes in view by about two thirds under emulated mobile limits.
  */
 export const HANDHELD_TILE_BUDGET: TileBudget = {
   cacheBytes: 0.4 * 2 ** 30,
   downloads: 6,
   parses: 2,
+  errorTarget: 30,
 };
 
 /** Bytes held by the vertex and index arrays of every mesh under `root`. */
@@ -566,7 +570,7 @@ export class City {
           plugins: [() => (textured ? shrinkAtlases : skipMaterials)],
         }),
       );
-      tiles.errorTarget = ERROR_TARGET;
+      tiles.errorTarget = budget.errorTarget;
       tiles.setCamera(camera);
       // The cache measured the tile before decoration; this plugin reports the difference.
       tiles.registerPlugin({

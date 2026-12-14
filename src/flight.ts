@@ -3,6 +3,7 @@
  * looking ahead and slightly down, banking into turns.
  */
 import * as THREE from 'three';
+import { touchFirst } from './device.ts';
 import { projectLonLat } from './geo.ts';
 
 /** Route as `[lon, lat, altitude m]`, closed back to the first point. */
@@ -55,9 +56,12 @@ const MAX_PREVIEW_DISTANCE = 800;
 const BANK_AHEAD = 320;
 const BASE_PITCH = -0.3;
 const MAX_ROLL = 0.1;
-/** Ground-speed limits in m/s. */
+/**
+ * Ground-speed limits in m/s. Handheld tile loading falls behind above about 160 m/s,
+ * where the look-ahead view reaches the route only a few seconds ahead.
+ */
 export const MIN_SPEED = 20;
-export const MAX_SPEED = 400;
+export const MAX_SPEED = touchFirst ? 160 : 400;
 
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
