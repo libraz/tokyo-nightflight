@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
 import { Surface as S, stadiumGeometry } from './national-stadium-geometry.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
 import { STADIUM_FIELD_GLSL } from './stadium-field.ts';
 
 const vertexShader = /* glsl */ `
@@ -29,7 +29,7 @@ varying vec2 vBand;
 varying vec3 vLocal;
 varying vec3 vWorld;
 varying vec3 vNormal;
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${HASH_GLSL}
 ${STREET_GLSL}
 ${STADIUM_FIELD_GLSL}
@@ -44,7 +44,6 @@ float slats(float cycle, float width) {
 
 void main() {
   vec3 n = normalize(vNormal);
-  float dist = distance(cameraPosition, vWorld);
   float u = vBand.x;
   float v = vBand.y;
   float h = vLocal.y;
@@ -163,8 +162,8 @@ void main() {
     shade = 1.0 - 0.65 * smoothstep(51.0, 56.0, r);
   }
   vec3 daylight = uAmbient * (0.55 + 0.45 * max(n.y, 0.0)) + uKeyColor * max(dot(n, uKeyDir), 0.0);
-  vec3 color = mix(paint * daylight * shade, hazeColor(vWorld), surfaceFog(dist));
-  gl_FragColor = vec4(color + emit * uLights * lightFog(dist), 1.0);
+  vec3 color = applyFog(paint * daylight * shade, vWorld);
+  gl_FragColor = vec4(color + emit * uLights * lightFog(vWorld), 1.0);
 }
 `;
 

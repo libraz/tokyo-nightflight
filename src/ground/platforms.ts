@@ -154,7 +154,6 @@ ${HASH_GLSL}
 ${ATMOSPHERE_GLSL}
 
 void main() {
-  float dist = distance(vPos, cameraPosition);
   // Keep a row under each side of the canopy, merging on narrow platforms.
   float along = vPlatform.x;
   float halfWidth = vPlatform.z;
@@ -171,7 +170,7 @@ void main() {
   float ambient = 0.105 + 0.08 * valueNoise(vPos.xz / 18.0);
   float light = ambient + strip * (0.16 + 0.85 * tube);
   light = mix(light, 0.205, smoothstep(2.0, 8.0, footprint.y));
-  gl_FragColor = vec4(lamp * light * lightFog(dist) * uLights, 1.0);
+  gl_FragColor = vec4(lamp * light * lightFog(vPos) * uLights, 1.0);
 }
 `;
 

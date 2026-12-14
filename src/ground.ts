@@ -16,14 +16,18 @@ import { projectLonLat } from './geo.ts';
 import { prepareTransport } from './ground/bridge-grades.ts';
 import { CLASS_RAIL, type GroundData, HEADER, ROAD_WIDTH } from './ground/data.ts';
 import { junctions } from './ground/junctions.ts';
+import { bakeOpenness } from './ground/openness.ts';
 import { buildPlatforms } from './ground/platforms.ts';
 import { buildRoads, lowerDeckHeight, SHOP_LIGHT_GLSL, upperDeckHeight } from './ground/roads.ts';
 import { buildTraffic } from './ground/traffic.ts';
 import { buildTrains } from './ground/trains.ts';
+import { LampMap } from './lamp-map.ts';
+import { currentQuality, tierSettings } from './quality.ts';
 import {
   ATMOSPHERE_GLSL,
   BACKGROUND_DEPTH_GLSL,
   BACKGROUND_ORDER,
+  FOG_GLSL,
   GROUND_GLSL,
   HASH_GLSL,
   STREET_GLSL,
@@ -70,7 +74,7 @@ vec3 quayLamp(vec2 yard, out float pool) {
 const groundFragment = /* glsl */ `
 varying vec3 vPos;
 ${HASH_GLSL}
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${GROUND_GLSL}
 ${STREET_GLSL}
 ${SHOP_LIGHT_GLSL}
@@ -188,8 +192,8 @@ void main() {
     color += lamp * light * edge.x * edge.y * uLights;
   }
   gl_FragColor = vec4(
-    mix(color, hazeColor(vPos), surfaceFog(dist))
-      + (outskirtLamps(p) + distantRoadGlow) * lightFog(dist), 1.0);
+    applyFog(color, vPos)
+      + (outskirtLamps(p) + distantRoadGlow) * lightFog(vPos), 1.0);
 }
 `;
 
@@ -278,12 +282,13 @@ function buildDistantLights(detailBounds: THREE.Vector4, uniforms: SharedUniform
         varying vec3 vLight;
         void main() {
           vec4 mv = viewMatrix * modelMatrix * vec4(position, 1.0);
+          vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
           float dist = length(mv.xyz);
           float size = uPixelScale * 14.0 / max(dist, 1.0);
           float distanceFade = smoothstep(4000.0, 7000.0, dist);
           float peakTint = max(max(tint.r, tint.g), tint.b);
           float brightnessBoost = mix(1.4, 3.5, smoothstep(0.25, 0.52, peakTint));
-          vLight = tint * brightnessBoost * uLights * lightFog(dist) * min(1.0, size * size)
+          vLight = tint * brightnessBoost * uLights * lightFog(world) * min(1.0, size * size)
             * distanceFade;
           gl_PointSize = clamp(size, 2.5, 3.5);
           gl_Position = projectionMatrix * mv;
@@ -441,11 +446,10 @@ function buildShibauraCargo(uniforms: SharedUniforms): THREE.InstancedMesh {
       fragmentShader: /* glsl */ `
       ${HASH_GLSL}
       ${QUAY_GLSL}
-      ${ATMOSPHERE_GLSL}
+      ${FOG_GLSL}
       varying vec3 vPos; varying vec3 vNormal; varying vec3 vTint; varying vec3 vLocal;
       varying vec3 vSize; varying float vType;
       void main() {
-        float dist = distance(vPos, cameraPosition);
         vec3 n = normalize(vNormal);
         float pool;
         vec3 lamp = quayLamp(quayCoordinates(vPos.xz), pool);
@@ -468,7 +472,7 @@ function buildShibauraCargo(uniforms: SharedUniforms): THREE.InstancedMesh {
           vec3 daylight = vTint * (uAmbient + uKeyColor * max(dot(n, uKeyDir), 0.0));
           color = mix(daylight, color, uLights);
         }
-        gl_FragColor = vec4(mix(color, hazeColor(vPos), surfaceFog(dist)), 1.0);
+        gl_FragColor = vec4(applyFog(color, vPos), 1.0);
       }`,
     }),
     instances.length,
@@ -510,6 +514,8 @@ function roadBounds(data: GroundData): THREE.Vector4 {
 export interface Ground {
   /** Road, track and platform light; switched off entirely in daylight. */
   roads: THREE.Group;
+  /** Structural spans over water that remain visible when road lighting is off. */
+  dayBridges: THREE.Group;
   bridgeTruss: THREE.InstancedMesh;
   traffic: THREE.Points;
   trains: THREE.Group;
@@ -518,6 +524,8 @@ export interface Ground {
   water: Water;
   /** Extent of the mapped streets as `(minX, minZ, maxX, maxZ)` in metres. */
   detailBounds: THREE.Vector4;
+  /** Street lamp and sign light ahead of the camera, sampled by facades at night. */
+  lampMap: LampMap;
 }
 
 /** Bake street illumination once. One texel spans about 9 m, giving soft
@@ -630,6 +638,23 @@ function streetMap(data: GroundData, bounds: THREE.Vector4): THREE.CanvasTexture
   return texture;
 }
 
+/** Open widths over the street-map bounds; row 0 is the minimum-z edge, like `streetMap`. */
+function openMap(data: GroundData, bounds: THREE.Vector4): THREE.DataTexture {
+  const size = tierSettings(currentQuality()).openSize;
+  const texture = new THREE.DataTexture(
+    bakeOpenness(data, bounds, size),
+    size,
+    size,
+    THREE.RedFormat,
+    THREE.UnsignedByteType,
+  );
+  texture.minFilter = texture.magFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /** Loads the pre-built ground data and builds the street-level layers. */
 export async function createGround(uniforms: SharedUniforms): Promise<Ground> {
   const response = await fetch(`${import.meta.env.BASE_URL}data/ground.json`);
@@ -637,19 +662,25 @@ export async function createGround(uniforms: SharedUniforms): Promise<Ground> {
   const detailBounds = roadBounds(data);
   uniforms.uStreetBounds.value.copy(detailBounds);
   uniforms.uStreetMap.value = streetMap(data, detailBounds);
+  uniforms.uOpenMap.value = openMap(data, detailBounds);
+  uniforms.uOpenMapReady.value = 1;
   const nodes = junctions(data);
   const paths = prepareTransport(data, nodes);
-  const roads = buildRoads(data, uniforms, paths, nodes);
+  const dayBridges = new THREE.Group();
+  dayBridges.name = 'Daytime bridges';
+  const roads = buildRoads(data, uniforms, paths, nodes, dayBridges);
   roads.add(buildPlatforms(data, uniforms, paths));
   roads.add(buildDistantLights(detailBounds, uniforms));
   roads.add(buildShibauraCargo(uniforms));
   return {
     roads,
+    dayBridges,
     bridgeTruss: buildBridgeTruss(uniforms, upperDeckHeight, lowerDeckHeight),
     traffic: buildTraffic(data, uniforms, paths),
     trains: buildTrains(data, uniforms, paths),
     plane: buildGroundPlane(uniforms, detailBounds),
     water: new Water(data, uniforms),
     detailBounds,
+    lampMap: new LampMap(roads, uniforms, tierSettings(currentQuality())),
   };
 }

@@ -28,16 +28,12 @@
     "look": "ドラッグ ― 見まわす",
     "speed": "ホイール ― 速度",
     "pause": "スペース ― 一時停止",
-    "time": "T ― 昼夜切替",
+    "time": "T ― 昼表示",
     "reset": "ダブルクリック ― 視点を戻す",
     "hud": "H ― 表示切替",
     "wireframe": "W ― ワイヤーフレーム表示",
     "pinch": "ピンチ ― 速度",
     "doubleTap": "ダブルタップ ― 視点を戻す"
-  },
-  "mode": {
-    "toDay": "昼にする",
-    "toNight": "夜にする"
   },
   "music": {
     "on": "♫ ON",
@@ -56,6 +52,7 @@
   "menu": {
     "label": "メニュー",
     "controls": "操作",
+    "debug": "デバッグ",
     "data": "データ",
     "language": "言語",
     "speed": "速度"

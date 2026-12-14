@@ -201,6 +201,7 @@ export class WireframeView {
         fragmentShader: LINE_FRAGMENT,
         uniforms: shader.uniforms,
         defines: shader.defines,
+        vertexColors: shader.vertexColors,
         depthFunc: shader.depthFunc,
         depthTest: shader.depthTest,
         depthWrite: shader.depthWrite,

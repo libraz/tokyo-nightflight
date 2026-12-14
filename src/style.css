@@ -69,11 +69,6 @@ canvas:active {
 
 /* Too narrow for the place name and the corner buttons to share a row. */
 @media (max-width: 380px) {
-  .hud-mode {
-    padding: 0 6px;
-    letter-spacing: 0.06em;
-  }
-
   .hud-music-button {
     min-width: 64px;
   }
@@ -145,7 +140,6 @@ canvas:active {
   gap: 10px;
 }
 
-.hud-mode,
 .hud-music-button,
 .hud-pause-button,
 .hud-menu-button {
@@ -164,23 +158,6 @@ canvas:active {
     background-color 0.2s ease,
     border-color 0.2s ease,
     transform 0.12s ease;
-}
-
-/* A quiet text button: day mode is a side view, not the main control. */
-.hud-mode {
-  padding: 0 12px;
-  border-color: transparent;
-  background: none;
-  backdrop-filter: none;
-  color: var(--ink-dim);
-  letter-spacing: 0.18em;
-  transition:
-    color 0.2s ease,
-    transform 0.12s ease;
-}
-
-:lang(en) .hud-mode {
-  letter-spacing: 0.08em;
 }
 
 .hud-menu-button {
@@ -219,10 +196,6 @@ canvas:active {
   font-variant-numeric: tabular-nums;
 }
 
-.hud-mode:hover {
-  color: var(--ink);
-}
-
 .hud-music-button:hover,
 .hud-music-button[aria-pressed="true"],
 .hud-pause-button:hover,
@@ -233,7 +206,6 @@ canvas:active {
   border-color: rgb(244 240 232 / 0.7);
 }
 
-.hud-mode:active,
 .hud-music-button:active {
   transform: scale(0.97);
 }
@@ -243,7 +215,6 @@ canvas:active {
   transform: scale(0.92);
 }
 
-.hud-mode:focus-visible,
 .hud-music-button:focus-visible,
 .hud-pause-button:focus-visible,
 .hud-menu-button:focus-visible {
@@ -251,7 +222,6 @@ canvas:active {
   outline-offset: 3px;
 }
 
-.hud.is-hidden .hud-mode,
 .hud.is-hidden .hud-music-button,
 .hud.is-hidden .hud-pause-button,
 .hud.is-hidden .hud-menu-button {
@@ -389,7 +359,7 @@ canvas:active {
   outline-offset: 3px;
 }
 
-.hud-menu-wireframe {
+.hud-menu-toggle {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -397,7 +367,7 @@ canvas:active {
   cursor: pointer;
 }
 
-.hud-menu-wireframe input {
+.hud-menu-toggle input {
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
@@ -405,7 +375,7 @@ canvas:active {
   accent-color: var(--ink);
 }
 
-.hud-menu-wireframe:focus-within {
+.hud-menu-toggle:focus-within {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
@@ -476,7 +446,7 @@ canvas:active {
     min-height: 44px;
   }
 
-  .hud-menu-wireframe {
+  .hud-menu-toggle {
     min-height: 44px;
   }
 

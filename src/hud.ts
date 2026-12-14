@@ -48,7 +48,7 @@ const AREAS: Area[] = [
 /** Locale keys under `hint`, in the order they are listed; touch has no keys to press. */
 const HINTS = touchFirst
   ? ['look', 'pinch', 'doubleTap']
-  : ['look', 'speed', 'pause', 'time', 'reset', 'hud', 'wireframe'];
+  : ['look', 'speed', 'pause', 'reset', 'hud'];
 /** Speed change per press of the menu's slower and faster buttons. */
 const SPEED_STEP = 1.25;
 
@@ -56,7 +56,7 @@ const SPEED_STEP = 1.25;
 export interface HudActions {
   /** Runs once, when the start button is pressed. */
   start(): void;
-  toggleTime(): void;
+  setDaytime(enabled: boolean): void;
   togglePause(): void;
   setWireframe(enabled: boolean): void;
   /** Multiplies the flight speed. */
@@ -125,6 +125,19 @@ function list(className: string, items: HTMLElement[]): HTMLElement {
   return node;
 }
 
+/** A labelled checkbox row; `onChange` receives the new state. */
+function toggleControl(
+  checkbox: HTMLInputElement,
+  label: HTMLElement,
+  onChange: (enabled: boolean) => void,
+): HTMLElement {
+  checkbox.type = 'checkbox';
+  checkbox.addEventListener('change', () => onChange(checkbox.checked));
+  const node = element('label', 'hud-menu-toggle');
+  node.append(checkbox, label);
+  return node;
+}
+
 function section(title: string, body: HTMLElement): HTMLElement {
   const node = element('section', 'hud-menu-section');
   node.append(element('h2', 'hud-menu-heading', title), body);
@@ -154,7 +167,6 @@ export class Hud {
   private readonly overlayCredit = element('p', 'overlay-credit');
   private loadingStage = '';
   private number = new Intl.NumberFormat(language(), { maximumFractionDigits: 0 });
-  private readonly modeButton = element('button', 'hud-mode');
   private readonly musicButton = element('button', 'hud-music-button');
   private readonly menuButton = element('button', 'hud-menu-button');
   private readonly pauseButton = element('button', 'hud-pause-button');
@@ -166,7 +178,10 @@ export class Hud {
   private readonly menu = element('div', 'hud-menu');
   private readonly wireframeCheckbox = document.createElement('input');
   private readonly wireframeLabel = element('span', '');
-  private readonly wireframeControl = element('label', 'hud-menu-wireframe');
+  private readonly wireframeControl: HTMLElement;
+  private readonly daylightCheckbox = document.createElement('input');
+  private readonly daylightLabel = element('span', '');
+  private readonly daylightControl: HTMLElement;
   private music: HTMLAudioElement | null = null;
   // The music button answers its own press; starting here too would have its click pause again.
   private readonly resumeMusic = (event: Event): void => {
@@ -175,7 +190,6 @@ export class Hud {
   };
   private currentArea = '';
   private shownArea: Area | null = null;
-  private day = false;
   private lastAltitude = Number.NaN;
   private lastSpeed = Number.NaN;
   /** Below any real value, so the first report always draws. */
@@ -184,18 +198,21 @@ export class Hud {
 
   constructor(parent: HTMLElement, actions: HudActions) {
     this.areaBlock.append(this.areaSub, this.areaName, this.stats);
-    this.modeButton.setAttribute('type', 'button');
-    this.modeButton.addEventListener('click', () => actions.toggleTime());
     this.musicButton.setAttribute('type', 'button');
     this.musicButton.addEventListener('click', () => this.toggleMusic());
     this.pauseButton.setAttribute('type', 'button');
     this.pauseButton.append(svg(PAUSE_ICON), svg(PLAY_ICON));
     this.pauseButton.addEventListener('click', () => actions.togglePause());
-    this.wireframeCheckbox.type = 'checkbox';
-    this.wireframeCheckbox.addEventListener('change', () =>
-      actions.setWireframe(this.wireframeCheckbox.checked),
+    this.wireframeControl = toggleControl(
+      this.wireframeCheckbox,
+      this.wireframeLabel,
+      actions.setWireframe,
     );
-    this.wireframeControl.append(this.wireframeCheckbox, this.wireframeLabel);
+    this.daylightControl = toggleControl(
+      this.daylightCheckbox,
+      this.daylightLabel,
+      actions.setDaytime,
+    );
     for (const [button, factor] of [
       [this.slowerButton, 1 / SPEED_STEP],
       [this.fasterButton, SPEED_STEP],
@@ -207,7 +224,7 @@ export class Hud {
 
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
-    corner.append(this.modeButton, this.musicButton, this.pauseButton, this.menuButton, this.menu);
+    corner.append(this.musicButton, this.pauseButton, this.menuButton, this.menu);
     this.root.append(this.areaBlock, this.hints, corner);
 
     const loadingTrack = element('span', 'overlay-progress-track');
@@ -229,10 +246,9 @@ export class Hud {
     this.areaBlock.addEventListener('transitionend', () => this.swapArea());
   }
 
-  /** Labels the day/night control with the change it will make. */
+  /** Reflects the daylight state in the menu checkbox. */
   setDay(day: boolean): void {
-    this.day = day;
-    this.modeButton.textContent = t(day ? 'mode.toNight' : 'mode.toDay');
+    this.daylightCheckbox.checked = day;
   }
 
   /** Shows the pause control as the action it will take next. */
@@ -329,6 +345,7 @@ export class Hud {
     this.overlayLanguages.setAttribute('aria-label', t('menu.language'));
     if (this.loadingStage) this.overlayStatus.textContent = t(`loading.${this.loadingStage}`);
     this.overlayCredit.textContent = t('credit.short');
+    this.daylightLabel.textContent = t('hint.time');
     this.wireframeLabel.textContent = t('hint.wireframe');
     this.speedLabel.textContent = t('menu.speed');
     this.slowerButton.setAttribute('aria-label', t('speed.slower'));
@@ -337,7 +354,6 @@ export class Hud {
     this.menuButton.setAttribute('aria-label', t('menu.label'));
     this.updateMusicButton();
     this.fillMenu();
-    this.setDay(this.day);
     if (this.shownArea) this.showArea(this.shownArea);
     // The readout is rewritten on the next frame.
     this.lastAltitude = Number.NaN;
@@ -418,9 +434,7 @@ export class Hud {
   }
 
   private fillMenu(): void {
-    const controls = HINTS.filter((key) => key !== 'wireframe').map((key) =>
-      element('span', '', t(`hint.${key}`)),
-    );
+    const controls = HINTS.map((key) => element('span', '', t(`hint.${key}`)));
     const credits = CREDITS.map(([key, url]) => {
       const node = link(t(`credit.${key}`), url);
       node.target = '_blank';
@@ -429,9 +443,10 @@ export class Hud {
     });
     const choices = this.languageLinks(() => this.menu);
     this.menu.replaceChildren(
+      section(t('menu.controls'), list('hud-menu-controls', [...controls, this.speedControl])),
       section(
-        t('menu.controls'),
-        list('hud-menu-controls', [...controls, this.speedControl, this.wireframeControl]),
+        t('menu.debug'),
+        list('hud-menu-controls', [this.daylightControl, this.wireframeControl]),
       ),
       section(t('menu.data'), list('hud-menu-links', credits)),
       section(t('menu.language'), list('hud-menu-languages', choices)),

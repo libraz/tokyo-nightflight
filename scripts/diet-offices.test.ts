@@ -76,8 +76,8 @@ test('Diet annexes sit beyond the hall footprint and the shader resolves dark an
   const shader = (mesh.material as THREE.ShaderMaterial).fragmentShader;
   assert.match(shader, /fwidth\(grid\)/);
   assert.match(shader, /uLights/);
-  assert.match(shader, /lightFog\(dist\)/);
-  assert.match(shader, /surfaceFog\(dist\)/);
+  assert.match(shader, /lightFog\(vWorld\)/);
+  assert.match(shader, /applyFog\(color, vWorld\)/);
   assert.match(shader, /vec3 daylight = uAmbient \+ uKeyColor/);
   assert.match(shader, /mix\(dayRoof, nightRoof, uLights\)/);
 });

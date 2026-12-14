@@ -238,7 +238,7 @@ ${HASH_GLSL}
 
 void main() {
   float dist = distance(vPos, cameraPosition);
-  float fade = (1.0 - smoothstep(1800.0, 3600.0, dist)) * uLights * lightFog(dist);
+  float fade = (1.0 - smoothstep(1800.0, 3600.0, dist)) * uLights * lightFog(vPos);
   vec3 color;
   vec3 paint = vec3(0.15, 0.148, 0.143);
   if (vSurface < 0.5) {

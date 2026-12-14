@@ -4,11 +4,24 @@
  * share. Switching between day and night animates that altitude through sunset.
  */
 import * as THREE from 'three';
+import { currentQuality, tierSettings } from './quality.ts';
 import { birthstoneColor, jstDaySerial, skytreeMode } from './skytree-schedule.ts';
 
 export type SharedUniforms = {
   uStreetMap: THREE.IUniform<THREE.Texture | null>;
   uStreetBounds: THREE.IUniform<THREE.Vector4>;
+  /** Open width in front of walls, over the street-map bounds; see `ground/openness.ts`. */
+  uOpenMap: THREE.IUniform<THREE.Texture | null>;
+  /** 1 once `uOpenMap` is assigned. */
+  uOpenMapReady: THREE.IUniform<number>;
+  /** Distance in metres beyond which facade detail fades out. */
+  uDetailFar: THREE.IUniform<number>;
+  /** Street lamp light map ahead of the camera: R pool, G signs. */
+  uLampMap: THREE.IUniform<THREE.Texture | null>;
+  /** Lamp map window: centre x, centre z, half-width, enabled. */
+  uLampWindow: THREE.IUniform<THREE.Vector4>;
+  /** Fades the lamp map in at dusk and out at dawn. */
+  uLampFade: THREE.IUniform<number>;
   uTime: THREE.IUniform<number>;
   /** Current calendar in JST: month, day of month, weekday (Sun=0). */
   uTokyo: THREE.IUniform<THREE.Vector3>;
@@ -18,6 +31,8 @@ export type SharedUniforms = {
   uSkytree: THREE.IUniform<THREE.Vector4>;
   uPixelScale: THREE.IUniform<number>;
   uFogDensity: THREE.IUniform<number>;
+  /** Haze layer: scale height in metres and sea-level density in 1/m. */
+  uFogLayer: THREE.IUniform<THREE.Vector2>;
   /** Unit vector to the sun, which may be below the horizon. */
   uSunDir: THREE.IUniform<THREE.Vector3>;
   /** Direction and colour of the one directional light: the sun, or the moon at night. */
@@ -70,6 +85,10 @@ interface Keyframe {
   daylight: number;
   /** Visibility in metres at which haze has taken most of a surface. */
   visibility: number;
+  /** Scale height in metres of the low haze layer. */
+  fogLayerHeight: number;
+  /** Density of that layer at sea level, per metre. */
+  fogLayerDensity: number;
   exposure: number;
   bloom: number;
 }
@@ -93,6 +112,8 @@ const KEYFRAMES: Keyframe[] = [
     nightSky: 1,
     daylight: 0,
     visibility: 13500,
+    fogLayerHeight: 60,
+    fogLayerDensity: 4.0e-4,
     exposure: 1.14,
     bloom: 0.31,
   },
@@ -114,6 +135,8 @@ const KEYFRAMES: Keyframe[] = [
     nightSky: 0.55,
     daylight: 0.3,
     visibility: 22000,
+    fogLayerHeight: 80,
+    fogLayerDensity: 3.0e-4,
     exposure: 1.2,
     bloom: 0.45,
   },
@@ -135,6 +158,8 @@ const KEYFRAMES: Keyframe[] = [
     nightSky: 0.1,
     daylight: 0.75,
     visibility: 24000,
+    fogLayerHeight: 120,
+    fogLayerDensity: 1.5e-4,
     exposure: 1.0,
     bloom: 0.32,
   },
@@ -156,6 +181,8 @@ const KEYFRAMES: Keyframe[] = [
     nightSky: 0,
     daylight: 1,
     visibility: 26000,
+    fogLayerHeight: 160,
+    fogLayerDensity: 8.0e-5,
     exposure: 0.9,
     bloom: 0.22,
   },
@@ -177,6 +204,8 @@ const KEYFRAMES: Keyframe[] = [
     nightSky: 0,
     daylight: 1,
     visibility: 28000,
+    fogLayerHeight: 180,
+    fogLayerDensity: 6.0e-5,
     exposure: 0.82,
     bloom: 0.14,
   },
@@ -198,6 +227,8 @@ const KEYFRAMES: Keyframe[] = [
     nightSky: 0,
     daylight: 1,
     visibility: 30000,
+    fogLayerHeight: 180,
+    fogLayerDensity: 6.0e-5,
     exposure: 0.78,
     bloom: 0.12,
   },
@@ -238,6 +269,12 @@ export function createUniforms(): SharedUniforms {
   return {
     uStreetMap: { value: null },
     uStreetBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+    uOpenMap: { value: null },
+    uOpenMapReady: { value: 0 },
+    uDetailFar: { value: tierSettings(currentQuality()).detailFar },
+    uLampMap: { value: null },
+    uLampWindow: { value: new THREE.Vector4() },
+    uLampFade: { value: 0 },
     uTime: { value: 0 },
     uTokyo: { value: new THREE.Vector3(jst.getUTCMonth() + 1, jst.getUTCDate(), jst.getUTCDay()) },
     uTokyoSeconds: { value: seconds },
@@ -246,6 +283,7 @@ export function createUniforms(): SharedUniforms {
     },
     uPixelScale: { value: 1 },
     uFogDensity: { value: 1 / 20000 },
+    uFogLayer: { value: new THREE.Vector2(60, 4.0e-4) },
     uSunDir: { value: new THREE.Vector3(0, -1, 0) },
     uKeyDir: { value: new THREE.Vector3(0, 1, 0) },
     uKeyColor: color(),
@@ -346,6 +384,10 @@ export class Environment {
     u.uNightSky.value = lerp(a.nightSky, b.nightSky, t);
     u.uDaylight.value = lerp(a.daylight, b.daylight, t);
     u.uFogDensity.value = 1 / lerp(a.visibility, b.visibility, t);
+    u.uFogLayer.value.set(
+      lerp(a.fogLayerHeight, b.fogLayerHeight, t),
+      lerp(a.fogLayerDensity, b.fogLayerDensity, t),
+    );
     this.exposure = lerp(a.exposure, b.exposure, t);
     this.bloom = lerp(a.bloom, b.bloom, t);
 

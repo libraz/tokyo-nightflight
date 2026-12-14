@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from '../environment.ts';
-import { ATMOSPHERE_GLSL } from '../shader-chunks.ts';
+import { FOG_GLSL } from '../shader-chunks.ts';
 import { createDrawRangeCuller } from '../visibility.ts';
 import { miterOffset, type Polyline, roadHalfWidth } from './roads.ts';
 import { atShinagawaCrossing } from './shinagawa-crossings.ts';
@@ -13,6 +13,11 @@ const PIER_MIN_HEIGHT = 4.2;
 interface Route {
   path: Polyline;
   cls: number;
+}
+
+interface DayBridgeOptions {
+  group: THREE.Group;
+  crossings: (path: Polyline) => Uint8Array | undefined;
 }
 
 interface VertexData {
@@ -501,8 +506,9 @@ function mesh(data: VertexData, name: string, material: THREE.Material): THREE.M
   return result;
 }
 
-function viaductMaterial(uniforms: SharedUniforms): THREE.ShaderMaterial {
+function viaductMaterial(uniforms: SharedUniforms, daytime = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    defines: daytime ? { WATER_CROSSING: 1 } : {},
     uniforms,
     vertexShader: /* glsl */ `
         attribute vec3 color;
@@ -516,15 +522,21 @@ function viaductMaterial(uniforms: SharedUniforms): THREE.ShaderMaterial {
         }
       `,
     fragmentShader: /* glsl */ `
-        ${ATMOSPHERE_GLSL}
+        ${FOG_GLSL}
         varying vec3 vColor;
         varying vec3 vWorldPosition;
+        uniform float uDaylight;
         void main() {
-          float dist = distance(cameraPosition, vWorldPosition);
           vec3 worldNormal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
           float faceLight = 0.64 + 0.36 * abs(dot(worldNormal, normalize(vec3(-0.4, 0.82, 0.3))));
           vec3 concrete = vColor * faceLight * mix(0.48, 0.88, uLights);
-          gl_FragColor = vec4(mix(concrete, hazeColor(vWorldPosition), surfaceFog(dist)), 1.0);
+#ifdef WATER_CROSSING
+          float detail = smoothstep(0.012, 0.19, max(vColor.r, max(vColor.g, vColor.b)));
+          vec3 albedo = mix(vec3(0.24, 0.26, 0.29), vec3(0.54, 0.57, 0.61), detail);
+          vec3 daylight = albedo * (uAmbient + uKeyColor * max(dot(worldNormal, uKeyDir), 0.0));
+          concrete = mix(concrete, daylight, uDaylight);
+#endif
+          gl_FragColor = vec4(applyFog(concrete, vWorldPosition), 1.0);
         }
       `,
     side: THREE.DoubleSide,
@@ -538,11 +550,26 @@ export function buildViaducts(
   routes: Route[],
   groundRoutes: Route[],
   uniforms: SharedUniforms,
+  daytime?: DayBridgeOptions,
 ): THREE.Group {
   const group = new THREE.Group();
   const material = viaductMaterial(uniforms);
   const cells = supportIndex(groundRoutes);
-  const chunks = new Map<string, { slabs: VertexData; supports: VertexData; piers: number }>();
+  type Chunk = { slabs: VertexData; supports: VertexData; piers: number };
+  const chunks = new Map<string, Chunk>();
+  const dayChunks = new Map<string, Chunk>();
+  const getChunk = (collection: Map<string, Chunk>, key: string) => {
+    let chunk = collection.get(key);
+    if (!chunk) {
+      chunk = {
+        slabs: { positions: [], colors: [], indices: [] },
+        supports: { positions: [], colors: [], indices: [] },
+        piers: 0,
+      };
+      collection.set(key, chunk);
+    }
+    return chunk;
+  };
   for (const route of routes) {
     const { path } = route;
     if (
@@ -552,22 +579,21 @@ export function buildViaducts(
       continue;
     const last = path.xs.length - 1;
     if (last < 1) continue;
+    const dayCrossings = daytime?.crossings(path);
     let previousSlabs: VertexData | undefined;
     let previousEnd: SlabSegmentEnds | undefined;
     for (let i = 0; i < last; i++) {
       const midpoint = (path.along[i] + path.along[i + 1]) * 0.5;
       if (!raised(path, i) || (path.generatedDeck && !path.generatedDeck(midpoint))) {
+        previousSlabs = undefined;
         previousEnd = undefined;
         continue;
       }
       const x = (path.xs[i] + path.xs[i + 1]) * 0.5;
       const z = (path.zs[i] + path.zs[i + 1]) * 0.5;
       const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
-      const chunk = chunks.get(key) ?? {
-        slabs: { positions: [], colors: [], indices: [] },
-        supports: { positions: [], colors: [], indices: [] },
-        piers: 0,
-      };
+      const daytimeSegment = dayCrossings?.[i] === 1;
+      const chunk = getChunk(daytimeSegment ? dayChunks : chunks, key);
       previousEnd = pushSlabSegment(
         chunk.slabs,
         route,
@@ -575,7 +601,6 @@ export function buildViaducts(
         previousSlabs === chunk.slabs ? previousEnd : undefined,
       );
       previousSlabs = chunk.slabs;
-      chunks.set(key, chunk);
     }
     const length = path.along[last];
     let index = 1;
@@ -599,27 +624,31 @@ export function buildViaducts(
         (distance - path.along[index - 1]) / (path.along[index] - path.along[index - 1]),
       );
       const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
-      const chunk = chunks.get(key) ?? {
-        slabs: { positions: [], colors: [], indices: [] },
-        supports: { positions: [], colors: [], indices: [] },
-        piers: 0,
-      };
+      const daytimePier = dayCrossings?.[index - 1] === 1;
+      const chunk = getChunk(daytimePier ? dayChunks : chunks, key);
       const generated = path.generatedDeck?.(distance) ?? false;
       chunk.piers += generated
         ? generatedSupportAt(chunk.supports, route, index, x, y, z, cells)
         : supportAt(chunk.supports, route, index, x, y, z, cells);
-      chunks.set(key, chunk);
     }
   }
 
-  for (const [key, chunk] of chunks) {
-    const deck = mesh(chunk.slabs, `Viaduct deck ${key}`, material);
-    if (deck) group.add(deck);
-    const supports = mesh(chunk.supports, `Viaduct supports ${key}`, material);
-    if (supports) {
-      supports.userData.pierCount = chunk.piers;
-      group.add(supports);
+  function addChunks(
+    collection: Map<string, Chunk>,
+    target: THREE.Group,
+    targetMaterial: THREE.Material,
+  ) {
+    for (const [key, chunk] of collection) {
+      const deck = mesh(chunk.slabs, `Viaduct deck ${key}`, targetMaterial);
+      if (deck) target.add(deck);
+      const supports = mesh(chunk.supports, `Viaduct supports ${key}`, targetMaterial);
+      if (supports) {
+        supports.userData.pierCount = chunk.piers;
+        target.add(supports);
+      }
     }
   }
+  addChunks(chunks, group, material);
+  if (daytime) addChunks(dayChunks, daytime.group, viaductMaterial(uniforms, true));
   return group;
 }

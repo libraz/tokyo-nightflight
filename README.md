@@ -22,7 +22,10 @@ Tokyo Night Flight flies a camera over central Tokyo at night, in your browser. 
 - An open steel-frame Tokyo Tower, Tokyo Skytree's lighting themes, and Rainbow Bridge.
 - Tokyo Skytree follows a three-minute animation based on the [official lighting designs](https://www.tokyo-skytree.jp/about/design/lighting/). The demo rotates full themes daily in Japan time, including overnight, and approximates the sunset show by month. Use `?skytree=auto` to follow the quieter birthstone display from midnight to 06:00 JST. Special events are omitted.
   Append `?at=0.605&paused&skytree=iki` to the page URL to hold the camera while the lights move. Replace `iki` with `miyabi`, `nobori`, `opening` or `late` to preview the other shows.
-- One sun altitude drives all lighting. By day the ground is aerial photography.
+- Ordinary building facades range from white and beige to brown, dark and metal panel. They weather toward the ground and darken at their foot and along narrow streets.
+- Street lamps and signs light the lower floors beside them, and glazing reflects the lit windows across the street.
+- A low haze thickens with distance and takes on the colour of the city lights beneath it.
+- One sun altitude drives all lighting. Daylight, with aerial photography on the ground, is in the debug menu.
 - Cloud, cirrus, moon and stars, with bloom and tone mapping on top.
 
 ## Screenshots
@@ -46,7 +49,11 @@ yarn build      # static site in dist/
 yarn data       # regenerate roads, water and parks from OpenStreetMap
 node scripts/park-relief.ts  # regenerate park shading from GSI elevation tiles
 yarn tiles      # mirror the PLATEAU tiles to storage of your own
+yarn test       # unit tests
+yarn capture --matrix quick --label <name>  # screenshots and frame times in headed Chrome
 ```
+
+`yarn capture` writes to `backup/captures/<name>/`; add `--against <other>` to compare frame times with an earlier run. Frame times drift between runs on the same machine, so compare runs taken back to back.
 
 `yarn data` is only needed to change the area or pick up newer map data. The generated files are committed, because the street-level rendering is tuned against that snapshot.
 

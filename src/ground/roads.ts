@@ -7,6 +7,7 @@ import { junctions } from './junctions.ts';
 import { buildShibuyaCrossing } from './shibuya-crossing.ts';
 import { buildUnderpassLights } from './underpasses.ts';
 import { buildViaducts } from './viaducts.ts';
+import { createWaterCrossings } from './water-crossings.ts';
 
 const SCRAMBLE_X = -4657;
 const SCRAMBLE_Z = 1387.5;
@@ -28,6 +29,11 @@ export const ROAD_Y = 0.3;
 function deckHeight(level: number): number {
   return level > 0 ? 6 + 3.5 * level : ROAD_Y;
 }
+
+/** Fixed pixel footprint in metres for the lamp map, which resolves each pool at 2–3 m/texel. */
+export const LAMP_FOOTPRINT = 0.25;
+/** Lamp map fragments above this height lie on elevated decks (`level > 0`) and are skipped. */
+export const LAMP_MAX_Y = deckHeight(1) - 0.5;
 
 /** Roads are grouped into square chunks of this side so those out of view are culled. */
 const ROAD_CHUNK = 2500;
@@ -144,10 +150,14 @@ vec3 roadLight(vec3 pos, float cls, float along, float x, float halfWidth, bool 
     vec2 weight = 1.0 - smoothstep(0.72, 1.0, abs(delta));
     if (!divided || isMotorway < 0.5) weight *= step(0.0, index);
     vec2 pool = exp(-d2 / (84.0 + 62.0 * wide) - side2 / (18.0 + 16.0 * wide));
+#ifdef LAMP_MAP
+    vec2 head = vec2(0.0);
+#else
     float alongVariance = 0.55 + alongPixel * alongPixel / 12.0;
     float sideVariance = 0.28 + fwx * fwx / 12.0;
     vec2 head = vehicle ? vec2(0.0) : exp(-d2 / alongVariance - side2 / sideVariance)
       * 2.8 * sqrt(0.55 * 0.28 / (alongVariance * sideVariance));
+#endif
     vec2 activeLamps = weight * step(1.0 - litChance, rnd) * strength;
     lamps = mix(dot(activeLamps, pool * 0.68 + head), average, alias);
     if (approach > 0.0) {
@@ -170,12 +180,17 @@ vec3 roadLight(vec3 pos, float cls, float along, float x, float halfWidth, bool 
   // Keep the Rainbow Bridge asphalt a little darker and less saturated than
   // the generic elevated-road lighting above.
   lamp = mix(lamp, vec3(0.66, 0.73, 0.85), bridgeDeck);
+#ifdef LAMP_MAP
+  // Pool light only: no lamp image, roadbed or vehicle dimming.
+  return lamp * power * (base + lamps) * outputGain;
+#else
   vec3 roadbed = isMotorway * (1.0 - coolDeck) * vec3(0.023, 0.0075, 0.0018)
     + isMajor * vec3(0.003, 0.0045, 0.007)
     + isMid * vec3(0.0015, 0.0018, 0.0022);
   float vehicleGain = mix(1.0, 0.70, bridgeDeck * (vehicle ? 1.0 : 0.0));
   return (lamp * power * (base + lamps) + (vehicle ? vec3(0.0) : roadbed))
     * outputGain * vehicleGain;
+#endif
 }
 `;
 
@@ -225,8 +240,18 @@ void main() {
   float cls = vRoad.z;
   float dist = distance(vPos, cameraPosition);
 
+#ifdef LAMP_MAP
+  // Unfogged pool luminance of street-level roads; colour is added where it is sampled.
+  if (cls > 3.5 || vPos.y > ${LAMP_MAX_Y.toFixed(1)}) discard;
+  float lampHalfWidth = abs(vRoad.w);
+  vec3 pool = roadLight(vPos, cls, along, side * lampHalfWidth, lampHalfWidth, vRoad.w < 0.0,
+    vLampSeed, ${LAMP_FOOTPRINT.toFixed(2)}, ${LAMP_FOOTPRINT.toFixed(2)}, false);
+  gl_FragColor = vec4(dot(pool, vec3(0.2126, 0.7152, 0.0722)), 0.0, 0.0, 0.0);
+  return;
+#endif
+
   if (cls > 3.5) {
-    gl_FragColor = vec4(track(along, side) * lightFog(dist) * uLights, 1.0);
+    gl_FragColor = vec4(track(along, side) * lightFog(vPos) * uLights, 1.0);
     return;
   }
 
@@ -343,7 +368,7 @@ void main() {
     color += shopLight(vPos.xz, street, dist) * opening * spill * edge * openRoad
       * (isMajor * 0.68 + isMid + isMinor * 0.48);
   }
-  gl_FragColor = vec4(color * lightFog(dist) * uLights, 1.0);
+  gl_FragColor = vec4(color * lightFog(vPos) * uLights, 1.0);
 }
 `;
 
@@ -1058,7 +1083,7 @@ function bridgeFixtures(
         vec4 mv = viewMatrix * vec4(position,1.0);
         float dist = length(mv.xyz);
         float size = uPixelScale * 2.8 / dist;
-        vLamp = tint * uLights * lightFog(dist) * min(1.0,size*size*0.34);
+        vLamp = tint * uLights * lightFog(position) * min(1.0,size*size*0.34);
         gl_PointSize = clamp(size, 2.8, 6.0);
         gl_Position = projectionMatrix * mv;
       }
@@ -1188,6 +1213,7 @@ export function buildRoads(
   uniforms: SharedUniforms,
   gradedPaths?: ReadonlyMap<number[], Polyline>,
   sharedNodes?: ReturnType<typeof junctions>,
+  dayBridges?: THREE.Group,
 ): THREE.Group {
   let hasShibuyaCrossing = false;
   const nodes = sharedNodes ?? junctions(data);
@@ -1252,7 +1278,12 @@ export function buildRoads(
   });
   const group = new THREE.Group();
   if (hasShibuyaCrossing) group.add(buildShibuyaCrossing(uniforms));
-  const structures = buildViaducts(allPaths, allPaths, uniforms);
+  const structures = buildViaducts(
+    allPaths,
+    allPaths,
+    uniforms,
+    dayBridges ? { group: dayBridges, crossings: createWaterCrossings(data) } : undefined,
+  );
   const lights = buildUnderpassLights(allPaths, uniforms);
   if (lights) structures.add(lights);
   group.add(structures);
@@ -1284,4 +1315,53 @@ export function buildRoads(
   }
   group.add(bridgeFixtures(allPaths, uniforms));
   return group;
+}
+
+/** Defines of the lamp-map variant of a road surface material with `defines`. */
+export function lampDefines(defines: Record<string, unknown> = {}): Record<string, unknown> {
+  return { ...defines, LAMP_MAP: 1 };
+}
+
+/** Road surface ribbons in `roads`, the group built by `buildRoads`. */
+export function roadSurfaces(roads: THREE.Object3D): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  roads.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh && isRoadSurface(mesh.material)) meshes.push(mesh);
+  });
+  return meshes;
+}
+
+function isRoadSurface(material: THREE.Material | THREE.Material[]): boolean {
+  return material instanceof THREE.ShaderMaterial && material.fragmentShader === roadFragment;
+}
+
+const lampMaterials = new WeakMap<THREE.Material, THREE.ShaderMaterial>();
+
+/**
+ * The `LAMP_MAP` variant of a road surface's material, one per source variant, writing pool
+ * luminance to red with additive ONE/ONE blending. Null for anything but a road surface.
+ */
+export function roadLampMaterial(mesh: THREE.Mesh): THREE.ShaderMaterial | null {
+  const source = mesh.material;
+  if (!(source instanceof THREE.ShaderMaterial) || !isRoadSurface(source)) return null;
+  let material = lampMaterials.get(source);
+  if (!material) {
+    material = new THREE.ShaderMaterial({
+      vertexShader: roadVertex,
+      fragmentShader: roadFragment,
+      uniforms: source.uniforms,
+      defines: lampDefines(source.defines),
+      // Alpha is zero, so the source factor must be ONE rather than SRC_ALPHA.
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    lampMaterials.set(source, material);
+  }
+  return material;
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from '../environment.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL } from '../shader-chunks.ts';
+import { FOG_GLSL, HASH_GLSL } from '../shader-chunks.ts';
 import { EXPRESS_PITCH, expressRun, expressTiming, TIMING_STEPS } from '../shinkansen.ts';
 import { CLASS_RAIL, type GroundData } from './data.ts';
 import { localRun } from './local-runs.ts';
@@ -168,7 +168,7 @@ varying vec3 vFace;
 varying vec3 vLivery;
 varying vec2 vEnd;
 varying vec4 vCabin;
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 
 const vec3 CABIN = vec3(1.0, 0.95, 0.84);
 #ifdef SHINKANSEN
@@ -187,7 +187,6 @@ float strip(float offset, float halfWidth, float footprint) {
 #endif
 
 void main() {
-  float dist = distance(vPos, cameraPosition);
 #ifdef SHINKANSEN
   float windowCoordinate = vLocal.x / WINDOW_PITCH;
   // Integrate each lit window over the pixel footprint to keep the carriages
@@ -225,7 +224,7 @@ void main() {
     float reach = ${(BEAM_SEGMENTS * BEAM_STEP).toFixed(1)};
     float falloff = smoothstep(0.0, 3.5, ahead) * (1.0 - smoothstep(4.0, reach, ahead));
     float beam = exp(-offAxis * offAxis) * (0.085 + 0.16 * rail) * falloff;
-    gl_FragColor = vec4(vec3(1.0, 0.95, 0.85) * beam * vHeadlight.y * lightFog(dist) * uLights, 1.0);
+    gl_FragColor = vec4(vec3(1.0, 0.95, 0.85) * beam * vHeadlight.y * lightFog(vPos) * uLights, 1.0);
     return;
   }
   float across = 1.0 - smoothstep(0.12, 0.5, abs(vLocal.z));
@@ -235,7 +234,7 @@ void main() {
   float ends = 1.0 - smoothstep(8.0, 9.7, abs(vLocal.x));
 #endif
   vec3 cabin = CABIN * vCabin.rgb * vCabin.a;
-  gl_FragColor = vec4(cabin * 0.10 * across * ends * (pane / WINDOW_DUTY) * lightFog(dist) * uLights, 1.0);
+  gl_FragColor = vec4(cabin * 0.10 * across * ends * (pane / WINDOW_DUTY) * lightFog(vPos) * uLights, 1.0);
 #else
   vec3 n = normalize(vNormal);
 #ifdef SHINKANSEN
@@ -328,8 +327,8 @@ void main() {
 #endif
   }
   vec3 lighting = uAmbient * (0.5 + 0.5 * max(n.y, 0.0)) + uKeyColor * max(dot(n, uKeyDir), 0.0);
-  vec3 color = mix(albedo * lighting, hazeColor(vPos), surfaceFog(dist))
-    + emissive * mix(0.15, 1.0, uLights) * lightFog(dist);
+  vec3 color = applyFog(albedo * lighting, vPos)
+    + emissive * mix(0.15, 1.0, uLights) * lightFog(vPos);
   gl_FragColor = vec4(color, 1.0);
 #endif
 }

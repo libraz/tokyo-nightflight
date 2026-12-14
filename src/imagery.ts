@@ -10,9 +10,9 @@ import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
 import { projectLonLat, unprojectLonLat } from './geo.ts';
 import {
-  ATMOSPHERE_GLSL,
   BACKGROUND_DEPTH_GLSL,
   BACKGROUND_ORDER,
+  FOG_GLSL,
   GROUND_GLSL,
   HASH_GLSL,
 } from './shader-chunks.ts';
@@ -52,15 +52,14 @@ uniform float uDaylight;
 varying vec2 vUv;
 varying vec3 vPos;
 ${HASH_GLSL}
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${GROUND_GLSL}
 
 void main() {
-  float dist = distance(vPos, cameraPosition);
   vec3 albedo = texture2D(uMap, vUv).rgb * ${ALBEDO_GAIN};
   vec3 color = albedo * (uAmbient + uKeyColor * max(uKeyDir.y, 0.0));
   gl_FragColor = vec4(
-    mix(color, hazeColor(vPos), surfaceFog(dist)) + outskirtLamps(vPos.xz) * lightFog(dist),
+    applyFog(color, vPos) + outskirtLamps(vPos.xz) * lightFog(vPos),
     uDaylight);
 }
 `;

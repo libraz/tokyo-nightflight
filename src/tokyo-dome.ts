@@ -1,7 +1,7 @@
 /** Tokyo Dome's translucent air-supported roof and illuminated concourse. */
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
 import {
   createDomeGeometry,
   DOME_BLUE_BAND,
@@ -38,7 +38,7 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vPanel;
 
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${HASH_GLSL}
 ${STREET_GLSL}
 
@@ -54,7 +54,6 @@ vec2 frame(vec2 p, vec2 width) {
 void main() {
   vec3 n = normalize(vNormal);
   vec3 view = normalize(cameraPosition - vWorld);
-  float dist = distance(cameraPosition, vWorld);
   vec3 paint = vec3(0.46, 0.45, 0.42);
   vec3 emit = vec3(0.0);
   float s = vPanel.x;
@@ -150,8 +149,8 @@ void main() {
   }
   vec3 lighting = uAmbient * (0.61 + 0.39 * max(n.y, 0.0))
        + uKeyColor * max(dot(n, uKeyDir), 0.0);
-  vec3 color = mix(paint * lighting, hazeColor(vWorld), surfaceFog(dist));
-  gl_FragColor = vec4(color + emit * uLights * lightFog(dist), 1.0);
+  vec3 color = applyFog(paint * lighting, vWorld);
+  gl_FragColor = vec4(color + emit * uLights * lightFog(vWorld), 1.0);
 }
 `;
 

@@ -1,13 +1,12 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
-import { ATMOSPHERE_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL } from './shader-chunks.ts';
 
 const vertexShader = /* glsl */ `
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec3 vTint;
 flat varying vec2 vPart;
-varying float vDistance;
 
 attribute vec2 aPart;
 void main() {
@@ -17,7 +16,6 @@ void main() {
   vTint = instanceColor;
   vPart = aPart;
   vec3 view = (viewMatrix * world).xyz;
-  vDistance = length(view);
   gl_Position = projectionMatrix * vec4(view, 1.0);
 }
 `;
@@ -28,9 +26,8 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec3 vTint;
 flat varying vec2 vPart;
-varying float vDistance;
 
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 
 void main() {
   vec3 n = normalize(vNormal);
@@ -51,7 +48,7 @@ void main() {
   float dy = vWorld.y - vPart.y;
   night += vec3(0.14, 0.052, 0.014) * exp(-dy * dy / 6.0) * float(vPart.y > 0.0) * uLights;
   vec3 color = mix(night, day, uDaylight);
-  color = mix(color, hazeColor(vWorld), surfaceFog(vDistance));
+  color = applyFog(color, vWorld);
   gl_FragColor = vec4(color, 1.0);
 }
 `;

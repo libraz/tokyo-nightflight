@@ -75,6 +75,7 @@ import {
 import { buildHikarieDetails } from './hikarie.ts';
 import { buildIchibanGate, GATE_HOST_ID } from './ichiban-gate.ts';
 import { buildKabukichoDetails } from './kabukicho-tower.ts';
+import { buildKachidokiSpan, KACHIDOKI_GML_ID } from './kachidoki.ts';
 import { buildKeioDetails } from './keio-plaza.ts';
 import { createDetailMaterial } from './landmark-detail-material.ts';
 import { buildMagnetDetails } from './magnet.ts';
@@ -205,8 +206,79 @@ const skipMaterials = {
   loadMaterial: () => Promise.resolve(placeholderMaterial),
 };
 
-/** Tile cache ceiling on a desktop browser. */
-const DESKTOP_CACHE_BYTES = 2.4 * 2 ** 30;
+/** Tile loading limits for one class of device. */
+export interface TileBudget {
+  /** Tile cache ceiling; unloading begins at two thirds of it. */
+  readonly cacheBytes: number;
+  /** Tile downloads in flight per origin. */
+  readonly downloads: number;
+  /** Tiles parsed at once, and Draco decoder workers; each parse holds its decoded buffers. */
+  readonly parses: number;
+}
+
+/** Desktop browsers: the loader's own queue defaults. */
+export const DESKTOP_TILE_BUDGET: TileBudget = {
+  cacheBytes: 2.4 * 2 ** 30,
+  downloads: 25,
+  parses: 5,
+};
+
+/**
+ * Phones and tablets, whose browsers close a tab far sooner than a desktop's. Fewer
+ * downloads and parses in flight keep tiles not yet counted by the cache from piling up.
+ */
+export const HANDHELD_TILE_BUDGET: TileBudget = {
+  cacheBytes: 0.4 * 2 ** 30,
+  downloads: 6,
+  parses: 2,
+};
+
+/** Bytes held by the vertex and index arrays of every mesh under `root`. */
+function geometryBytes(root: THREE.Object3D): number {
+  const arrays = new Set<ArrayLike<number> & { byteLength: number }>();
+  root.traverse((object) => {
+    const geometry = (object as THREE.Mesh).isMesh ? (object as THREE.Mesh).geometry : null;
+    if (!geometry) return;
+    if (geometry.index) arrays.add(geometry.index.array);
+    for (const attribute of Object.values(geometry.attributes)) {
+      const data = attribute as THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+      arrays.add('isInterleavedBufferAttribute' in data ? data.data.array : data.array);
+    }
+  });
+  let bytes = 0;
+  for (const array of arrays) bytes += array?.byteLength ?? 0;
+  return bytes;
+}
+
+function releaseArray(this: { array: unknown }): void {
+  this.array = null;
+}
+
+function closeImage(texture: THREE.Texture): void {
+  (texture.image as ImageBitmap | undefined)?.close?.();
+}
+
+/**
+ * Lets three.js drop each mesh's vertex arrays and atlas bitmaps once they are on the GPU.
+ * Index arrays stay for the wireframe view, and bounds are computed first because nothing
+ * can read the positions afterwards. A restored WebGL context cannot re-upload them.
+ */
+function releaseAfterUpload(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const geometry = mesh.geometry;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    for (const attribute of Object.values(geometry.attributes)) {
+      if ((attribute as THREE.BufferAttribute).isBufferAttribute) {
+        (attribute as THREE.BufferAttribute).onUpload(releaseArray);
+      }
+    }
+    const map = (mesh.material as { map?: THREE.Texture | null }).map;
+    if (map) map.onUpdate = closeImage;
+  });
+}
 
 /** Longest side a photo atlas keeps; full size would fill the tile cache several times over. */
 const MAX_ATLAS_SIDE = 512;
@@ -418,16 +490,18 @@ export class City {
   }));
   private tick = 0;
   private visibilityRevision = 0;
+  /** Bytes each loaded tile gained or lost in decoration, keyed by tile. */
+  private readonly decorationBytes = new WeakMap<object, number>();
 
   /**
    * `photos` selects photo textures where a ward has them; without, every ward is procedural.
-   * `cacheBytes` is the tile cache ceiling; unloading begins at two thirds of it.
+   * `budget` bounds the tile cache and the loads in flight.
    */
   constructor(
     camera: THREE.PerspectiveCamera,
     uniforms: SharedUniforms,
     photos: boolean,
-    cacheBytes = DESKTOP_CACHE_BYTES,
+    budget: TileBudget = DESKTOP_TILE_BUDGET,
   ) {
     this.camera = camera;
     this.uniforms = uniforms;
@@ -473,7 +547,8 @@ export class City {
     const enuToLocal = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
     this.frame.multiplyMatrices(enuToLocal, enu.invert());
 
-    const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG);
+    // Each decoder worker holds its own WASM heap; more than the parses in flight sit idle.
+    const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(budget.parses);
     const sources = [
       ...BUILDING_TILESETS.map((url) => ({ url, bridge: false, textured: false })),
       ...TEXTURED_TILESETS.map((url) => ({ url, bridge: false, textured: photos })),
@@ -493,10 +568,22 @@ export class City {
       );
       tiles.errorTarget = ERROR_TARGET;
       tiles.setCamera(camera);
+      // The cache measured the tile before decoration; this plugin reports the difference.
+      tiles.registerPlugin({
+        name: 'DECORATION_BYTES',
+        calculateBytesUsed: (tile: object) => this.decorationBytes.get(tile) ?? 0,
+      });
       tiles.addEventListener('load-model', (event) => {
+        const before = geometryBytes(event.scene);
         this.onLoadModel(event.scene, bridge);
         // The parse result holds the tile file and every parsed property, uncounted by the cache.
         (event.tile as unknown as LoadedTile).engineData.metadata = null;
+        this.decorationBytes.set(event.tile, geometryBytes(event.scene) - before);
+        // Public in the loader but missing from its type declarations.
+        (tiles as unknown as { recalculateBytesUsed(tile: object): void }).recalculateBytesUsed(
+          event.tile,
+        );
+        releaseAfterUpload(event.scene);
       });
       tiles.addEventListener('dispose-model', (event) => this.onDisposeModel(event.scene));
       tiles.addEventListener('load-error', (event) => {
@@ -514,12 +601,14 @@ export class City {
     }
     // Tile selection needs the local transform even before the first render.
     this.group.updateMatrixWorld(true);
-    // The cache is shared by every tileset and its defaults are sized for one.
-    const cache = this.tilesets[0].lruCache;
+    // The cache and queues are shared by every tileset and their defaults are sized for one.
+    const { lruCache: cache, downloadQueue, parseQueue } = this.tilesets[0];
     cache.minSize = 40000;
     cache.maxSize = 60000;
-    cache.minBytesSize = (cacheBytes * 2) / 3;
-    cache.maxBytesSize = cacheBytes;
+    cache.minBytesSize = (budget.cacheBytes * 2) / 3;
+    cache.maxBytesSize = budget.cacheBytes;
+    downloadQueue.maxJobsPerOrigin = budget.downloads;
+    parseQueue.maxJobs = budget.parses;
 
     // With no root yet, update only starts the tileset.json request. Overlap
     // these requests with GPU setup; keep geometry traversal staggered below.
@@ -825,6 +914,17 @@ export class City {
       const geometry = data.mesh.geometry;
       optimizeBuildingGeometry(geometry, hasPhotos);
       this.decorate(geometry, data, bridge);
+      if (bridge) {
+        const featureId = data.statsById.findIndex((stats) => stats?.gmlId === KACHIDOKI_GML_ID);
+        if (featureId >= 0) {
+          const span = buildKachidokiSpan(geometry, data.meshLocal, data.batchId, featureId);
+          if (span) {
+            const mesh = new THREE.Mesh(span, this.buildingMaterial);
+            mesh.name = 'Kachidoki Bridge missing span';
+            attach(mesh);
+          }
+        }
+      }
       geometry.deleteAttribute('_batchid');
       geometry.deleteAttribute('_feature_id_0');
       if (data.metadata) {

@@ -14,7 +14,7 @@ import type { Point } from './landmark-detail.ts';
 import { PACHINKO_HOST_ID, pachinkoPoint } from './pachinko.ts';
 import { QFRONT_GML_ID, qfrontPoint } from './qfront.ts';
 import { RADIO_GML_ID, radioPoint } from './radio-kaikan.ts';
-import { ATMOSPHERE_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL } from './shader-chunks.ts';
 import {
   EKIMAE_ID,
   ekimaePoint,
@@ -598,15 +598,14 @@ export function createShopSignMaterial(uniforms: SharedUniforms) {
     }
   `,
     fragmentShader: /* glsl */ `
-    ${ATMOSPHERE_GLSL}
+    ${FOG_GLSL}
     uniform sampler2D uPrint;
     varying vec2 vUv;
     varying vec3 vWorld;
     void main(){
-      float dist=distance(cameraPosition,vWorld);
       vec3 ink=texture2D(uPrint,vUv).rgb;
-      vec3 lit=ink*mix(uAmbient+0.22,vec3(0.58)*lightFog(dist),uLights);
-      gl_FragColor=vec4(mix(lit,hazeColor(vWorld),surfaceFog(dist)),1.0);
+      vec3 lit=ink*mix(uAmbient+0.22,vec3(0.58)*lightFog(vWorld),uLights);
+      gl_FragColor=vec4(applyFog(lit,vWorld),1.0);
     }
   `,
   });

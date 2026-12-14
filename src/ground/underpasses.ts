@@ -160,9 +160,11 @@ export function buildUnderpassLights(routes: Route[], uniforms: SharedUniforms) 
     vertexShader: `
     attribute vec3 aPool;
     varying vec3 vPool;
+    varying vec3 vWorld;
     varying float vDistance;
     void main(){
       vPool=aPool;
+      vWorld=(modelMatrix*vec4(position,1.)).xyz;
       vec4 p=modelViewMatrix*vec4(position,1.);
       vDistance=length(p.xyz);
       gl_Position=projectionMatrix*p;
@@ -170,13 +172,14 @@ export function buildUnderpassLights(routes: Route[], uniforms: SharedUniforms) 
     fragmentShader: `
     ${ATMOSPHERE_GLSL}
     varying vec3 vPool;
+    varying vec3 vWorld;
     varying float vDistance;
     void main(){
       float radius=dot(vPool.xy,vPool.xy);
       float pool=exp(-4.5*radius)*(1.0-smoothstep(.7,1.,radius));
       vec3 color=mix(vec3(.076,.063,.044)*pool,vec3(2.5,2.15,1.65),vPool.z);
       float fade=1.-smoothstep(450.,1150.,vDistance);
-      gl_FragColor=vec4(color*lightFog(vDistance)*fade*uLights,1.);
+      gl_FragColor=vec4(color*lightFog(vWorld)*fade*uLights,1.);
     }`,
   });
   const mesh = new THREE.Mesh(geometry, material);

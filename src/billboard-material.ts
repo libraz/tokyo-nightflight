@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
 import { drawNeonSign } from './neon-art.ts';
-import { ATMOSPHERE_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL } from './shader-chunks.ts';
 
 const PANEL_WIDTH = 512;
 const PANEL_HEIGHT = 288;
@@ -502,7 +502,6 @@ attribute float aAspect;
 varying vec2 vUv;
 varying vec3 vWorld;
 varying float vSeed;
-varying float vDistance;
 varying float vBanner;
 varying float vAspect;
 
@@ -514,7 +513,6 @@ void main() {
   vBanner = aBanner;
   vAspect = aAspect;
   vec4 view = viewMatrix * world;
-  vDistance = length(view.xyz);
   gl_Position = projectionMatrix * view;
 }
 `;
@@ -527,11 +525,10 @@ uniform float uTime;
 varying vec2 vUv;
 varying vec3 vWorld;
 varying float vSeed;
-varying float vDistance;
 varying float vBanner;
 varying float vAspect;
 
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 
 vec3 sampleAd(float index, vec2 uv) {
   const float stride = 1.0 / 6.0;
@@ -632,8 +629,8 @@ void main() {
   }
   color = mix(color, bezelColor, bezel);
   if (!glass) color *= fade;
-  color *= lightFog(vDistance);
-  color = mix(color, hazeColor(vWorld), surfaceFog(vDistance));
+  color *= lightFog(vWorld);
+  color = applyFog(color, vWorld);
   gl_FragColor = vec4(color, 1.0);
 }
 `;

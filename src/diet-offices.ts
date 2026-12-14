@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { SharedUniforms } from './environment.ts';
 import { DIET_X, DIET_YAW, DIET_Z } from './national-diet.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL, HASH_GLSL } from './shader-chunks.ts';
 
 type Building = {
   x: number;
@@ -84,7 +84,7 @@ varying vec3 vFace;
 varying vec4 vFacade;
 varying float vSeed;
 ${HASH_GLSL}
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 
 void main() {
   vec3 n = normalize(vNormal);
@@ -124,7 +124,6 @@ void main() {
   vec3 color = mix(stone, glazing, pane * 0.38);
   color *= daylight;
   color *= 1.0 - 0.14 * band;
-  float dist = distance(cameraPosition, vWorld);
 
   vec3 warm = vec3(1.0, 0.61, 0.31);
   vec3 neutral = vec3(0.76, 0.83, 0.91);
@@ -133,7 +132,7 @@ void main() {
   float activity = style < 0.5 ? 0.23 : style < 1.5 ? 0.16 : style < 2.5 ? 0.12 : 0.11;
   float suiteMean = 0.32 + 0.68 * occupied;
   float emissive = pane * mix(lit, suiteMean * 0.38, merged) * activity;
-  color += interior * emissive * uLights * lightFog(dist);
+  color += interior * emissive * uLights * lightFog(vWorld);
 
   float roof = smoothstep(0.39, 0.48, vFace.y);
   float roofWear = hash21(vec2(vSeed, 4.1));
@@ -144,7 +143,7 @@ void main() {
   color = mix(color, vec3(0.09, 0.10, 0.10) * (uAmbient + uKeyColor * 0.24),
     equipment * (0.25 + 0.65 * roof));
 
-  color = mix(color, hazeColor(vWorld), surfaceFog(dist));
+  color = applyFog(color, vWorld);
   gl_FragColor = vec4(color, 1.0);
 }
 `;

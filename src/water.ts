@@ -15,6 +15,7 @@ import {
   ATMOSPHERE_GLSL,
   BACKGROUND_DEPTH_GLSL,
   BACKGROUND_ORDER,
+  FOG_GLSL,
   HASH_GLSL,
 } from './shader-chunks.ts';
 import { createDrawRangeCuller, cullLightRows } from './visibility.ts';
@@ -79,7 +80,7 @@ uniform float uNightSky;
 varying vec3 vPos;
 
 ${HASH_GLSL}
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 
 const int WAVES = 7;
 const int TAPS = 10;
@@ -268,7 +269,7 @@ void main() {
   vec3 bayColor = vec3(0.003,0.006,0.014) * bridgeBay * (0.84 + 3.5 * along);
   vec3 color = body + mirror * fresnel * 1.12 + glitter
     + (bayColor + localReflections * (1.0 - uDaylight)) * uNightSky;
-  gl_FragColor = vec4(mix(color, hazeColor(vPos), surfaceFog(dist)), 1.0);
+  gl_FragColor = vec4(applyFog(color, vPos), 1.0);
 }
 `;
 
@@ -434,7 +435,7 @@ function quayLights(data: WaterData, uniforms: SharedUniforms): THREE.Points | n
         float mirror = float(cameraPosition.y < 0.0);
         float reflected = mirror * uLights;
         gl_PointSize = clamp(px,2.0,7.0) + mirror * 1.5 + reflected * 0.8 + dock * uLights * (1.85 + 3.2 * mirror);
-        vLamp = bulb * strength * uLights * lightFog(dist) * min(1.0,px*px)
+        vLamp = bulb * strength * uLights * lightFog(position) * min(1.0,px*px)
           * (1.2 + 2.8*hash21(position.xz)) * (1.0 + reflected * 0.94);
       }
     `,

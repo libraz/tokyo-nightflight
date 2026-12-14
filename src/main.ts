@@ -3,9 +3,12 @@
  *
  * `?at=<0..1>` starts the flight part-way round the route, `?paused` holds it there,
  * `?time=day` starts in daylight and `?photos=off` leaves every building untextured.
+ * `?probe` holds the resolution scale at 1 and exposes `window.__nightflightProbe` for
+ * `scripts/capture.ts`; `?quality=low|high` overrides the device's rendering tier.
  */
 import * as THREE from 'three';
-import { City } from './city.ts';
+import { City, DESKTOP_TILE_BUDGET, HANDHELD_TILE_BUDGET } from './city.ts';
+import { buildingFragment } from './city-shaders.ts';
 import { touchFirst } from './device.ts';
 import { createDietOffices } from './diet-offices.ts';
 import { createUniforms, Environment } from './environment.ts';
@@ -15,10 +18,12 @@ import { attachGestures } from './gestures.ts';
 import { createGround, type Ground } from './ground.ts';
 import { Hud } from './hud.ts';
 import { Imagery } from './imagery.ts';
+import type { LampMapStats } from './lamp-map.ts';
 import { createNationalDiet } from './national-diet.ts';
 import { createNationalStadium } from './national-stadium.ts';
 import { createPark } from './park.ts';
 import { createPost, createSceneTarget } from './post.ts';
+import { currentQuality, probeRequested } from './quality.ts';
 import { Sky } from './sky.ts';
 import { skytreeDemoMode } from './skytree-schedule.ts';
 import { StartupSettlement } from './startup.ts';
@@ -32,8 +37,6 @@ const FOV = 55;
 const MAX_PIXEL_RATIO = 2;
 /** Drawing-buffer pixels the frame may start with; large windows render below native. */
 const PIXEL_BUDGET = touchFirst ? 1_200_000 : 3_000_000;
-/** Tile cache ceiling on phones and tablets, whose browsers close a tab far sooner than a desktop's. */
-const HANDHELD_CACHE_BYTES = 0.6 * 2 ** 30;
 /** Resolution scale steps down while a second's median frame is slower than this. */
 const SLOW_FRAME_MS = 1000 / 48;
 const SCALE_STEP = 0.85;
@@ -49,12 +52,20 @@ const STARTUP_RENDER_INTERVAL = 1 / 6;
 const STARTUP_TIMEOUT = 45;
 const STARTUP_STALL_SECONDS = 6;
 const STARTUP_LIMIT = 90;
+/** Frame costs the probe keeps for the capture harness. */
+const PROBE_HISTORY = 4096;
+/** Frames without a tile visibility change before the probe reports the view settled. */
+const PROBE_QUIET_FRAMES = 60;
+/** Frames with unchanged wireframe line memory before the probe reports it idle. */
+const PROBE_WIREFRAME_FRAMES = 30;
 
 const app = document.querySelector<HTMLElement>('#app');
 if (!app) throw new Error('Missing #app container');
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 app.append(renderer.domElement);
+// Tiles drop their CPU copies after upload, so a restored context starts over from a reload.
+renderer.domElement.addEventListener('webglcontextrestored', () => window.location.reload());
 
 const camera = new THREE.PerspectiveCamera(FOV, window.innerWidth / window.innerHeight, 5, 90000);
 camera.layers.enable(MAIN_VIEW_LAYER);
@@ -63,6 +74,7 @@ const previewCamera = new THREE.PerspectiveCamera(FOV, camera.aspect, camera.nea
 const scene = new THREE.Scene();
 const params = new URLSearchParams(window.location.search);
 const skytreePreview = params.get('skytree');
+const probing = probeRequested(window.location.search);
 
 const uniforms = createUniforms();
 const environment = new Environment(uniforms, params.get('time') === 'day');
@@ -71,7 +83,7 @@ const city = new City(
   camera,
   uniforms,
   params.get('photos') !== 'off',
-  touchFirst ? HANDHELD_CACHE_BYTES : undefined,
+  touchFirst ? HANDHELD_TILE_BUDGET : DESKTOP_TILE_BUDGET,
 );
 const landmarks = [
   createFerrisWheels(uniforms),
@@ -120,12 +132,20 @@ createGround(uniforms)
       imagery.group,
       loaded.water.group,
       loaded.roads,
+      loaded.dayBridges,
       loaded.bridgeTruss,
       loaded.traffic,
       loaded.trains,
     );
-    wireframeRoots.push(loaded.roads, loaded.bridgeTruss, loaded.traffic, loaded.trains);
+    wireframeRoots.push(
+      loaded.roads,
+      loaded.dayBridges,
+      loaded.bridgeTruss,
+      loaded.traffic,
+      loaded.trains,
+    );
     sky.setGround(loaded.plane);
+    loaded.lampMap.warm(renderer).catch((error) => console.warn('Lamp map warm-up failed', error));
     groundSettled = true;
     resize();
   })
@@ -138,8 +158,8 @@ const post = createPost(renderer, scene, camera);
 const flight = new Flight(Number(params.get('at') ?? 0) || 0);
 flight.paused = params.has('paused');
 
-function toggleTime(): void {
-  environment.toggle();
+function setDaytime(enabled: boolean): void {
+  if (enabled !== environment.isDay) environment.toggle();
   hud.setDay(environment.isDay);
 }
 function togglePause(): void {
@@ -156,7 +176,7 @@ function toggleWireframe(): void {
 }
 const hud = new Hud(app, {
   start,
-  toggleTime,
+  setDaytime,
   togglePause,
   setWireframe: (enabled) => {
     wireframe = enabled;
@@ -170,8 +190,11 @@ hud.setPaused(flight.paused);
 let scale = 1;
 /** Median frame time before the last step down, while that step is still on trial. */
 let trialMedian = 0;
-/** Set once a step down bought nothing: the frame is bound by the CPU, not by pixels. */
-let scaleSettled = false;
+/**
+ * Set once a step down bought nothing: the frame is bound by the CPU, not by pixels.
+ * The probe sets it from the start so measured frames keep scale 1.
+ */
+let scaleSettled = probing;
 
 function resize(): void {
   const width = window.innerWidth;
@@ -226,7 +249,7 @@ window.addEventListener('keydown', (event) => {
   } else if (event.code === 'KeyH') {
     hud.toggle();
   } else if (event.code === 'KeyT') {
-    toggleTime();
+    setDaytime(!environment.isDay);
   } else if (
     event.code === 'KeyW' &&
     !event.repeat &&
@@ -255,6 +278,123 @@ const settlement = new StartupSettlement();
 let lastTileChange = 0;
 let startupVisibilityVersion = 0;
 let startupPercent = 0;
+
+type RevealCause = 'stable' | 'stalled' | 'limit';
+
+/** Measurement hooks for `scripts/capture.ts`; installed only with `?probe`. */
+function createProbe() {
+  const costs: number[] = [];
+  const pixel = new Uint8Array(4);
+  let frameCount = 0;
+  let revealedBy: RevealCause | null = null;
+  let visibility = -1;
+  let quietFrames = 0;
+  let held = -1;
+  let heldFrames = 0;
+
+  const api = {
+    get ready(): boolean {
+      return revealedBy === 'stable' && city.queuesIdle && quietFrames >= PROBE_QUIET_FRAMES;
+    },
+    get revealedBy(): RevealCause | null {
+      return revealedBy;
+    },
+    /** Frames measured so far; lets the harness wait for a number of new frames. */
+    get frameCount(): number {
+      return frameCount;
+    },
+    get wireframeIdle(): boolean {
+      return wireframe && renderedWireframe && heldFrames >= PROBE_WIREFRAME_FRAMES;
+    },
+    setPaused(on: boolean): void {
+      flight.paused = on;
+      hud.setPaused(on);
+    },
+    setWireframe(on: boolean): void {
+      wireframe = on;
+      hud.setWireframe(on);
+    },
+    /** The last `n` frame costs in milliseconds, oldest first. */
+    frameCosts(n: number): number[] {
+      return costs.slice(-n);
+    },
+    info() {
+      const gl = renderer.getContext();
+      const debug = gl.getExtension('WEBGL_debug_renderer_info');
+      return {
+        quality: currentQuality(),
+        touchFirst,
+        drawingBuffer: [canvas.width, canvas.height],
+        scale,
+        renderer: String(
+          gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '',
+        ),
+        chrome: navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0] ?? navigator.userAgent,
+      };
+    },
+    /** Share of on-screen building area, by projected bounding sphere, drawn from photos. */
+    photoShare(): number | null {
+      const frustum = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      );
+      const sphere = new THREE.Sphere();
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(FOV) / 2);
+      let photo = 0;
+      let total = 0;
+      city.group.traverseVisible((object) => {
+        const mesh = object as THREE.Mesh;
+        const material = mesh.material as THREE.ShaderMaterial;
+        if (!mesh.isMesh || material.fragmentShader !== buildingFragment) return;
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        sphere.copy(mesh.geometry.boundingSphere as THREE.Sphere).applyMatrix4(mesh.matrixWorld);
+        if (!frustum.intersectsSphere(sphere)) return;
+        const distance = Math.max(sphere.center.distanceTo(camera.position), sphere.radius);
+        const area = (sphere.radius / (distance * tanHalf)) ** 2;
+        total += area;
+        if ('USE_PHOTO' in material.defines) photo += area;
+      });
+      return total > 0 ? photo / total : null;
+    },
+    /** Compiles every material in the scene against the HDR scene target. */
+    async compileAll(): Promise<void> {
+      const target = createSceneTarget(4, 4);
+      const previous = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(target);
+        const pending = renderer.compileAsync(scene, camera);
+        renderer.setRenderTarget(previous);
+        await pending;
+      } finally {
+        renderer.setRenderTarget(previous);
+        target.dispose();
+      }
+    },
+    lampMap(): LampMapStats | null {
+      return ground ? ground.lampMap.stats(renderer) : null;
+    },
+  };
+  (window as unknown as { __nightflightProbe: typeof api }).__nightflightProbe = api;
+
+  return {
+    revealed(cause: RevealCause): void {
+      revealedBy = cause;
+    },
+    /** Records the cost of a frame begun at `start`, waiting for the GPU to finish it. */
+    measure(start: number): void {
+      const gl = renderer.getContext();
+      renderer.setRenderTarget(null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      costs.push(performance.now() - start);
+      if (costs.length > PROBE_HISTORY) costs.splice(0, costs.length - PROBE_HISTORY);
+      frameCount++;
+      quietFrames = city.visibilityVersion === visibility ? quietFrames + 1 : 0;
+      visibility = city.visibilityVersion;
+      heldFrames = wireframeView.heldBytes === held ? heldFrames + 1 : 0;
+      held = wireframeView.heldBytes;
+    },
+  };
+}
+const probe = probing ? createProbe() : null;
 
 /** Tile streaming and GPU warm-up begin only once the start screen is dismissed. */
 function start(): void {
@@ -312,6 +452,7 @@ function frame(): void {
     // Give an active stream more time, but never wait forever for a stalled source.
     const stalled = elapsed >= STARTUP_TIMEOUT && elapsed - lastTileChange >= STARTUP_STALL_SECONDS;
     if (stability >= 1 || stalled || elapsed >= STARTUP_LIMIT) {
+      probe?.revealed(stability >= 1 ? 'stable' : stalled ? 'stalled' : 'limit');
       warmTarget.dispose();
       revealed = true;
       hud.reveal();
@@ -384,8 +525,11 @@ function frame(): void {
     }
     post.render(elapsed, environment.exposure, environment.bloom, uniforms.uNightSky.value);
   };
+  const costStart = probe ? performance.now() : 0;
+  ground?.lampMap.update(renderer, camera, dt);
   if (wireframe) wireframeView.render(wireframeRoots, camera, renderFrame);
   else renderFrame();
+  probe?.measure(costStart);
   if (renderedWireframe && !wireframe) wireframeView.release();
   renderedWireframe = wireframe;
 }

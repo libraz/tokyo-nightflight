@@ -18,14 +18,18 @@ import {
 } from './city-features.ts';
 import { CITY_HALL_TWO_FACADE } from './city-hall-two.ts';
 import { DOCOMO_GLSL } from './docomo-lighting.ts';
+import { CLASS_METAL, FACADE_GLSL } from './facade.ts';
 import { FUJI_OPENING } from './fuji-tv.ts';
+import { GLASS_GLSL } from './glass.ts';
 import { KEIO_FACADE } from './keio-plaza.ts';
+import { LAMP_GLSL } from './lamp-light.ts';
 import { LANDMARK_GLSL } from './landmark-lighting.ts';
 import { MITSUI_FACADE } from './mitsui.ts';
 import { NOMURA_FACADE } from './nomura.ts';
+import { OCCLUSION_GLSL } from './occlusion.ts';
 import { OPERA_FACADE } from './opera-city.ts';
 import { PARK_FACADE } from './park-facade.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
+import { ATMOSPHERE_GLSL, FOG_GLSL, HASH_GLSL, STREET_GLSL } from './shader-chunks.ts';
 import { CENTER_FACADE } from './shinjuku-center.ts';
 import { SKYTREE_GLSL } from './skytree-lighting.ts';
 import { SUMITOMO_FACADE } from './sumitomo-facade.ts';
@@ -74,8 +78,12 @@ varying vec2 vUv;
 #endif
 
 ${HASH_GLSL}
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${STREET_GLSL}
+${LAMP_GLSL}
+${OCCLUSION_GLSL}
+${FACADE_GLSL}
+${GLASS_GLSL}
 #ifndef STANDARD_BUILDING
 ${SKYTREE_GLSL}
 ${DOCOMO_GLSL}
@@ -244,6 +252,11 @@ void main() {
   if (kind == ${KIND_SKYTREE}.0 && vPos.y < 225.0 && length(towerOffset) > 43.0) kind = 2.0;
 #endif
   float h = vPos.y;
+#ifdef STANDARD_BUILDING
+  bool genericFacade = kind < 9.5;
+#else
+  bool genericFacade = profile == 0.0 && !cityHall && !docomo && kind < 9.5;
+#endif
 
   float r1 = hash11(seed * 91.7 + 0.13);
   float r2 = hash11(seed * 13.3 + 2.1);
@@ -639,6 +652,18 @@ void main() {
   vec3 concrete = mix(vec3(0.30, 0.295, 0.28), vec3(0.60, 0.58, 0.54), r2);
   vec3 accent = mix(vec3(0.42, 0.29, 0.22), vec3(0.42, 0.47, 0.53), r1);
   vec3 wallAlbedo = mix(concrete, accent, step(0.74, r3) * 0.8);
+  // Detail fades to its mean beyond uDetailFar; the palette applies at any distance.
+  float detailFade = 1.0 - smoothstep(0.75 * uDetailFar, uDetailFar, vDist);
+  bool metalClass = false;
+  vec2 fwUH = fw * vec2(bay, floorH);
+  if (genericFacade) {
+#ifndef USE_PHOTO
+    int facadeCls = facadeClass(kind, height, seed);
+    metalClass = facadeCls == ${CLASS_METAL};
+    wallAlbedo = facadePalette(facadeCls, seed);
+    wallAlbedo *= mix(1.0, facadeDetail(facadeCls, vec2(u, h), fwUH, floorH, f.y, lo.y, seed), detailFade);
+#endif
+  }
 #ifndef STANDARD_BUILDING
   if (cityHall) {
     float joints = max(skyLine(g.x*2.0,0.024),skyLine(g.y*3.0,0.023));
@@ -666,6 +691,9 @@ void main() {
   vec3 atlas = texture2D(uMap, vUv).rgb * PHOTO_GAIN;
   // Keep the measured deck, louvers and window grid under the crown frames.
   albedo = mix(atlas,albedo,float(cityHall)*wall*smoothstep(189.0,191.0,h));
+  if (genericFacade) {
+    albedo *= mix(1.0, mix(1.0, facadeGrime(vec2(u, h), fwUH, seed), detailFade), wall);
+  }
   // Pale sunlit concrete in the atlas is less likely to transmit room light.
   float masonry = smoothstep(0.13, 0.52, dot(albedo, vec3(0.25, 0.65, 0.10)));
   emissive *= 1.0 - 0.52 * masonry;
@@ -704,11 +732,14 @@ void main() {
     emissive += vec3(0.039, 0.049, 0.061) * roofDetail * (cabinet + fan + vent);
   }
 
-  // Streets sit in each other's shadow; sun and open sky reach the upper floors.
-  float open = mix(1.0, mix(0.4, 1.0, smoothstep(0.0, 24.0, h)), wall);
+  // Walls lose sky light to the street canyon and at their foot; roofs only at the foot.
+  float canyon = 1.0;
+  if (wall > 0.0 && kind < 9.5) canyon = canyonOpen(h, height, openWidth(vPos.xz, n.xz));
+  vec3 occ = multiBounce(canyon * contactShade(h), wallAlbedo);
   float ndl = max(dot(n, uKeyDir), 0.0);
-  vec3 lighting = uAmbient * (0.45 + 0.55 * max(n.y, 0.0)) * open
-    + uKeyColor * (ndl * mix(1.0, open, 0.7) + 0.07 * wall);
+  vec3 groundBounce = uKeyColor * max(uKeyDir.y, 0.0) * GROUND_ALBEDO * 0.5 * (1.0 - n.y) * canyon;
+  vec3 lighting = uAmbient * (0.45 + 0.55 * max(n.y, 0.0)) * occ
+    + uKeyColor * ndl * mix(vec3(1.0), occ, 0.7) + groundBounce;
 #ifdef USE_PHOTO
   // The photograph is already shaded by the sun it was taken in.
   lighting = mix(lighting, uAmbient + uKeyColor * 0.6, 0.6);
@@ -723,9 +754,10 @@ void main() {
   float wash = 0.0;
   if (uLights > 0.0) {
     wash = valueNoise(vPos.xz / 47.0 + seed * 5.0);
-    if (wall > 0.0 && spill > 0.0) {
-      vec3 bounce = mix(streetLampColor(vPos.xz), vec3(0.54, 0.68, 1.0), 0.76);
-      lighting += bounce * spill * exp(-max(h, 0.0) / 22.0) * 0.40 * wall * uLights
+    if (wall > 0.0) {
+      vec3 legacy = mix(streetLampColor(vPos.xz), vec3(0.54, 0.68, 1.0), 0.76)
+        * spill * exp(-max(h, 0.0) / 22.0);
+      lighting += lampBounce(vPos, n, h, legacy) * 0.40 * wall * uLights
         * (1.0 - 0.62 * quietLowRise);
     }
   }
@@ -886,13 +918,20 @@ void main() {
       vec3 sky = skyGradient(vec3(refl.x, abs(refl.y), refl.z));
       reflection = sky * fresnel * glass
         + uKeyColor * pow(max(dot(refl, uKeyDir), 0.0), 160.0) * glass * 2.5;
+      // Where the ray meets the opposite wall before the street, show that wall instead.
+      float hit = 0.0;
+      vec3 hitColor = vec3(0.0);
+      if (genericFacade) {
+        hitColor = glassReflection(refl, vPos.xz, h, height, hit);
+      }
+      reflection += fresnel * hit * hitColor * glass;
       // Follow the reflected ray to the street plane. A longer path spreads
       // the reflected light over more of the map on less polished glazing.
       if (uLights > 0.0 && !cityHall && kind < 9.5 && ribbon > 0.0 && vDist < 2600.0
         && refl.y < -0.06 && h > 0.0) {
         float path = h / -refl.y;
-        vec2 hit = vPos.xz + refl.xz * path;
-        vec2 uv = (hit - uStreetBounds.xy) / (uStreetBounds.zw - uStreetBounds.xy);
+        vec2 streetHit = vPos.xz + refl.xz * path;
+        vec2 uv = (streetHit - uStreetBounds.xy) / (uStreetBounds.zw - uStreetBounds.xy);
         vec2 edge = min(uv, 1.0 - uv);
         float edgeFade = smoothstep(0.0, 0.005, min(edge.x, edge.y));
         float lod = clamp(log2(1.0 + path * (0.002 + 0.003 * r2)), 0.4, 3.8);
@@ -905,7 +944,7 @@ void main() {
         float polish = (0.32 + 0.68 * r1) * (0.52 + 0.48 * wash);
         float weight = smoothstep(0.06, 0.38, -refl.y) * (1.0 - smoothstep(900.0, 2600.0, vDist));
         reflection += (streetImage * polish - sky) * min(fresnel, 0.32)
-          * (glass * weight * edgeFade * uLights);
+          * (glass * weight * edgeFade * uLights * (1.0 - hit));
       }
     }
   }
@@ -941,6 +980,9 @@ void main() {
     ${MITSUI_FACADE}
   }
 #endif
+  if (genericFacade && metalClass) {
+    reflection += facadeMetalGlint(reflect(-view, n)) * wall * detailFade;
+  }
   vec3 color = albedo * lighting + reflection;
   // The Shibaura anchorage appears in both the bridge and building tiles.
   // Shade both shells alike where they overlap below the expressway.
@@ -968,7 +1010,7 @@ void main() {
     color = mix(color, mix(roof, siding, wall), cover);
     emissive *= 1.0 - cover;
   }
-  vec3 outColor = mix(color, hazeColor(vPos), surfaceFog(vDist)) + emissive * lightFog(vDist);
+  vec3 outColor = applyFog(color, vPos) + emissive * lightFog(vPos);
   gl_FragColor = vec4(clamp(outColor, 0.0, 24.0), 1.0);
 }
 `;
@@ -992,12 +1034,13 @@ void main() {
     vGlow = 0.0;
     return;
   }
+  vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
   vec4 mv = viewMatrix * modelMatrix * vec4(position, 1.0);
   float dist = length(mv.xyz);
   float px = uPixelScale * 3.1 / dist;
   gl_PointSize = 2.0 * clamp(px, 2.0, 7.0);
   float shrink = clamp(px / 1.6, 0.0, 1.0);
-  vGlow = pulse * lightFog(dist) * max(shrink * shrink, 0.09) * uLights;
+  vGlow = pulse * lightFog(world) * max(shrink * shrink, 0.09) * uLights;
   if (cameraPosition.y < 0.0) vGlow *= 0.045;
   gl_Position = projectionMatrix * mv;
 }

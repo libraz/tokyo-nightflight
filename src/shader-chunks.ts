@@ -18,7 +18,48 @@ export const BACKGROUND_ORDER = {
 };
 export const BACKGROUND_DEPTH_GLSL = 'gl_Position.z = gl_Position.w;';
 
+/** Gain of the lit-street glow scattered in the haze layer. */
+export const GLOW_GAIN = 0.35;
+/** Camera-to-point distances (m) over which the glow fades out. */
+export const GLOW_FADE = [5000, 6000] as const;
+/** Height differences (m) below which the haze layer is treated as uniform along the ray. */
+export const LAYER_FLAT = 1e-2;
+
+const glsl = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`);
+
+/**
+ * Optical depth of the haze layer `a * exp(-y / H)` along a ray of length `dist` from camera
+ * height `cameraY` to point height `pointY`. Mirrors `layerDepth` in `ATMOSPHERE_GLSL`.
+ */
+export function layerOpticalDepth(
+  a: number,
+  H: number,
+  cameraY: number,
+  pointY: number,
+  dist: number,
+): number {
+  const yc = Math.abs(cameraY);
+  const yp = Math.max(pointY, 0);
+  const dy = yp - yc;
+  const avg =
+    Math.abs(dy) >= LAYER_FLAT
+      ? (H * (Math.exp(-yc / H) - Math.exp(-yp / H))) / dy
+      : Math.exp(-yc / H);
+  return a * avg * dist;
+}
+
+/** Position along the camera-to-point ray, 0..1, where `fogGlow` samples the street map. */
+export function glowParam(H: number, cameraY: number, pointY: number): number {
+  const yc = Math.abs(cameraY);
+  const yp = Math.max(pointY, 0);
+  const dy = yp - yc;
+  if (Math.abs(dy) < LAYER_FLAT) return 0.5;
+  return Math.min(Math.max((Math.min(yc, yp) + H - yc) / dy, 0), 1);
+}
+
 export const HASH_GLSL = /* glsl */ `
+#ifndef HASH_GLSL
+#define HASH_GLSL
 float hash11(float p) {
   p = fract(p * 0.1031);
   p *= p + 33.33;
@@ -47,11 +88,17 @@ float fbm(vec2 p) {
   }
   return sum / 0.96875;
 }
+#endif
 `;
 
+/** Sky, haze and fog; samples no textures so vertex stages can use it. */
 export const ATMOSPHERE_GLSL = /* glsl */ `
+#ifndef ATMOSPHERE_GLSL
+#define ATMOSPHERE_GLSL
 uniform vec3 uTokyo;
 uniform float uFogDensity;
+// Haze layer: x is its scale height (m), y its density at sea level (1/m).
+uniform vec2 uFogLayer;
 uniform vec3 uSunDir;
 uniform vec3 uKeyDir;
 uniform vec3 uKeyColor;
@@ -82,18 +129,32 @@ vec3 skyGradient(vec3 dir) {
   return c + uSunGlow * (0.30 * pow(s, 5.0) + 0.55 * pow(s, 40.0));
 }
 
+// Optical depth of the haze layer a*exp(-y/H) along the ray from the camera to p.
+// The camera height is folded to its absolute value so the mirrored water pass stays finite.
+float layerDepth(vec3 p, float dist) {
+  float yc = abs(cameraPosition.y);
+  float yp = max(p.y, 0.0);
+  float H = uFogLayer.x;
+  float dy = yp - yc;
+  float avg = exp(-yc / H);
+  if (abs(dy) >= ${glsl(LAYER_FLAT)}) avg = H * (avg - exp(-yp / H)) / dy;
+  return uFogLayer.y * avg * dist;
+}
+
 // Surfaces dissolve into haze faster than light sources do.
-float surfaceFog(float dist) {
+float surfaceFog(vec3 p) {
+  float dist = distance(cameraPosition, p);
   float x = dist * uFogDensity;
   // Lift dark silhouettes in the middle distance only after twilight.
   // Keep nearby shadows and let the original curve take over at the horizon.
   float night = smoothstep(0.16, 0.2079, -uSunDir.y);
   float layer = smoothstep(0.06, 0.25, x) * (1.0 - smoothstep(0.45, 1.2, x));
-  return 1.0 - exp(-x * (x + 0.72 * night * layer));
+  return 1.0 - exp(-(x * (x + 0.72 * night * layer) + layerDepth(p, dist)));
 }
-float lightFog(float dist) {
+float lightFog(vec3 p) {
+  float dist = distance(cameraPosition, p);
   float x = dist * uFogDensity * 0.55;
-  return exp(-x * x);
+  return exp(-x * x) * exp(-0.5 * layerDepth(p, dist));
 }
 vec3 hazeColor(vec3 worldPos) {
   // At night the entire lower hemisphere shares the same horizon colour.
@@ -103,10 +164,14 @@ vec3 hazeColor(vec3 worldPos) {
   vec3 dir = normalize(worldPos - cameraPosition);
   return skyGradient(vec3(dir.x, max(dir.y, 0.0) * 0.5, dir.z));
 }
+#endif
 `;
 
 /** Lamp hues are also used in the traffic vertex shader, without the street map. */
 export const STREET_COLOR_GLSL = /* glsl */ `
+#ifndef STREET_COLOR_GLSL
+#define STREET_COLOR_GLSL
+${HASH_GLSL}
 const vec3 SODIUM = vec3(1.0, 0.47, 0.12);
 const vec3 WARM_LED = vec3(1.0, 0.84, 0.65);
 
@@ -114,10 +179,14 @@ const vec3 WARM_LED = vec3(1.0, 0.84, 0.65);
 vec3 streetLampColor(vec2 p) {
   return mix(SODIUM, WARM_LED, smoothstep(0.35, 0.65, valueNoise(p / 520.0 + 31.0)));
 }
+#endif
 `;
 
-/** Street lighting shared by the road surface and the walls it spills onto; needs `HASH_GLSL`. */
+/** Street lighting shared by the road surface and the walls it spills onto. */
 export const STREET_GLSL = /* glsl */ `
+#ifndef STREET_GLSL
+#define STREET_GLSL
+${STREET_COLOR_GLSL}
 uniform sampler2D uStreetMap;
 uniform vec4 uStreetBounds;
 
@@ -131,12 +200,49 @@ vec3 streetLightMap(vec2 p) {
 vec3 districtLight(vec3 street) {
   return street.g * vec3(1.0, 0.65, 0.29) + street.b * vec3(0.47, 0.58, 1.0);
 }
+#endif
+`;
 
-${STREET_COLOR_GLSL}
+/**
+ * Haze for fragment stages: `applyFog` blends a surface into the haze and adds the glow of
+ * the street lights seen through the layer. Vertex stages use `ATMOSPHERE_GLSL` alone.
+ */
+export const FOG_GLSL = /* glsl */ `
+#ifndef FOG_GLSL
+#define FOG_GLSL
+${HASH_GLSL}
+${STREET_GLSL}
+${ATMOSPHERE_GLSL}
+
+// Street light scattered by the haze layer, read from the street map at the ray point
+// where the layer is about one scale height thick. Added after the mix, not attenuated by it.
+vec3 fogGlow(vec3 p) {
+  if (uLights <= 0.0) return vec3(0.0);
+  float dist = distance(cameraPosition, p);
+  float yc = abs(cameraPosition.y);
+  float yp = max(p.y, 0.0);
+  float dy = yp - yc;
+  float t = 0.5;
+  if (abs(dy) >= ${glsl(LAYER_FLAT)}) t = clamp((min(yc, yp) + uFogLayer.x - yc) / dy, 0.0, 1.0);
+  vec2 uv = (mix(cameraPosition.xz, p.xz, t) - uStreetBounds.xy) / (uStreetBounds.zw - uStreetBounds.xy);
+  vec2 edge = min(uv, 1.0 - uv);
+  vec3 street = texture2D(uStreetMap, uv, 3.0).rgb * smoothstep(0.0, 0.005, min(edge.x, edge.y));
+  return districtLight(street) * (1.0 - exp(-layerDepth(p, dist))) * ${glsl(GLOW_GAIN)} * uLights
+    * (1.0 - smoothstep(${glsl(GLOW_FADE[0])}, ${glsl(GLOW_FADE[1])}, dist));
+}
+
+vec3 applyFog(vec3 color, vec3 p) {
+  return mix(color, hazeColor(p), surfaceFog(p)) + fogGlow(p);
+}
+#endif
 `;
 
 /** Unlit ground and the lamps of the metropolis beyond the mapped streets. */
 export const GROUND_GLSL = /* glsl */ `
+#ifndef GROUND_GLSL
+#define GROUND_GLSL
+${HASH_GLSL}
+${ATMOSPHERE_GLSL}
 uniform vec4 uDetailBounds;
 
 // Blend across the limits of the road data. Beyond the water mesh, reserve
@@ -193,4 +299,5 @@ vec3 outskirtLamps(vec2 p) {
     + warm * (arterial * 0.042 + blocks * 0.004);
   return neighborhood * urban * outskirts * uLights;
 }
+#endif
 `;

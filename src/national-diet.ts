@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SharedUniforms } from './environment.ts';
 import { projectLonLat } from './geo.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL } from './shader-chunks.ts';
+import { FOG_GLSL, HASH_GLSL } from './shader-chunks.ts';
 
 const [east, north] = projectLonLat(139.7447, 35.67586);
 export const DIET_X = east;
@@ -137,7 +137,7 @@ const fragmentShader = /* glsl */ `
   varying vec3 vPaint;
   varying vec3 vEmission;
   ${HASH_GLSL}
-  ${ATMOSPHERE_GLSL}
+  ${FOG_GLSL}
 
   void main() {
     vec3 n = normalize(vNormal);
@@ -193,10 +193,9 @@ const fragmentShader = /* glsl */ `
     if (vType == 5.0) wash = vEmission * (0.62 + 0.38 * wall);
     if (vType == 0.0 && vLocal.x > 43.0 && abs(vLocal.z) < 17.0) wash *= 0.34;
     vec3 windows = vec3(0.25, 0.15, 0.065) * openings * occupied;
-    float dist = distance(cameraPosition, vWorld);
     vec3 color = stone * paint * (uAmbient + uKeyColor * (0.16 + direct * 0.84));
-    gl_FragColor = vec4(mix(color, hazeColor(vWorld), surfaceFog(dist))
-      + (stone * wash + windows) * uLights * lightFog(dist), 1.0);
+    gl_FragColor = vec4(applyFog(color, vWorld)
+      + (stone * wash + windows) * uLights * lightFog(vWorld), 1.0);
   }
 `;
 

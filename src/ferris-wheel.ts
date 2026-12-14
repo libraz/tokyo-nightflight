@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SharedUniforms } from './environment.ts';
 import { projectLonLat } from './geo.ts';
-import { ATMOSPHERE_GLSL, HASH_GLSL } from './shader-chunks.ts';
+import { ATMOSPHERE_GLSL, FOG_GLSL, HASH_GLSL } from './shader-chunks.ts';
 import { cullWhenDark } from './visibility.ts';
 
 /** Lighting programmes: a full-colour LED face, a pale neon face, and a rim alone. */
@@ -257,16 +257,22 @@ const float TAU = 6.28318530718;
 
 vec3 spectrum(float h) {
   vec3 pure = clamp(abs(fract(h + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-  return mix(pure, mix(vec3(1.0, 0.93, 0.82), pure, 0.42), step(0.5, uStyle));
+  if (uStyle == 1.0) return mix(vec3(1.0, 0.93, 0.82), pure, 0.42);
+  return pure;
 }
 
 // s runs from hub to rim, turn is the rotor angle in revolutions.
 vec3 wheelLamp(float s, float turn, float spoke) {
   float t = uTime + uPhase;
   if (uStyle > 1.5) {
-    // A rim alone: bands of colour chase round a slow change of hue.
-    float chase = 0.5 + 0.5 * cos(TAU * (turn * 5.0 - t * 0.11));
-    return spectrum(t * 0.021 + turn * 0.34) * (0.42 + 0.58 * chase * chase);
+    // Big O: hold each colour long enough to read at a distance, then
+    // sweep a rainbow around the ring before easing back to blue.
+    float beat = mod(t / 3.0, 6.0);
+    float hue = 0.63 + 0.12 * (floor(beat) + smoothstep(0.7, 1.0, fract(beat)));
+    float rainbow = smoothstep(3.7, 4.0, beat) * (1.0 - smoothstep(5.7, 6.0, beat));
+    vec3 base = spectrum(beat < 4.0 ? min(hue, 0.99) : 0.63);
+    float chase = 0.5 + 0.5 * cos(TAU * (turn * 3.0 - t * 0.5));
+    return mix(base, spectrum(turn - t / 6.0), rainbow) * (0.55 + 0.80 * chase * chase);
   }
   float scene = t / 13.0;
   float kind = mod(floor(scene), 4.0);
@@ -340,7 +346,7 @@ varying vec3 vNormal;
 varying float vCar;
 #endif
 ${HASH_GLSL}
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${PROGRAMME_GLSL}
 void main() {
   vec3 n = normalize(vNormal);
@@ -396,10 +402,9 @@ void main() {
     }
   }
 #endif
-  float dist = distance(cameraPosition, vWorld);
   vec3 color = paint * (uAmbient + uKeyColor * (0.14 + 0.86 * direct));
-  gl_FragColor = vec4(mix(color, hazeColor(vWorld), surfaceFog(dist))
-    + lit * uLights * lightFog(dist), 1.0);
+  gl_FragColor = vec4(applyFog(color, vWorld)
+    + lit * uLights * lightFog(vWorld), 1.0);
 }
 `;
 
@@ -434,7 +439,8 @@ void main() {
   vec2 dy = dFdy(vDisc);
   float acrossRim = max(length(vec2(dot(dx, radial), dot(dy, radial))), 0.001);
   float acrossSpoke = max(length(vec2(dot(dx, tangent), dot(dy, tangent))), 0.001);
-  float turn = (atan(vDisc.y, vDisc.x) - uTime * uRate) / TAU;
+  float spin = uSpokes > 0.0 ? uTime * uRate : 0.0;
+  float turn = (atan(vDisc.y, vDisc.x) - spin) / TAU;
 
   // Rim lamps sit a metre apart.
   float lamps = floor(TAU * uRadius);
@@ -456,8 +462,7 @@ void main() {
     float s = (floor(r * 0.5) + 0.5) * 2.0 / uRadius;
     light += wheelLamp(s, spoke / uSpokes, spoke) * line * span;
   }
-  float dist = distance(cameraPosition, vWorld);
-  gl_FragColor = vec4(light * 2.6 * uLights * lightFog(dist), 1.0);
+  gl_FragColor = vec4(light * 2.6 * uLights * lightFog(vWorld), 1.0);
 }
 `;
 

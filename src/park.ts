@@ -7,6 +7,7 @@ import {
   ATMOSPHERE_GLSL,
   BACKGROUND_DEPTH_GLSL,
   BACKGROUND_ORDER,
+  FOG_GLSL,
   HASH_GLSL,
   STREET_GLSL,
 } from './shader-chunks.ts';
@@ -291,7 +292,7 @@ function stemGeometry(
 }
 
 const foliage = /* glsl */ `
-${ATMOSPHERE_GLSL}
+${FOG_GLSL}
 ${HASH_GLSL}
 ${STREET_GLSL}
 uniform float uNightSky;
@@ -325,7 +326,7 @@ void main(){
   }
   // Soft highlights from path lamps on the lower branches.
   leaves += vec3(1.0,0.60,0.19) * vColor.b * (1.0 - n.y) * grain * uLights;
-  gl_FragColor = vec4(mix(leaves,hazeColor(vPos),surfaceFog(distance(cameraPosition,vPos))),1.0);
+  gl_FragColor = vec4(applyFog(leaves,vPos),1.0);
 }
 `;
 
@@ -337,7 +338,7 @@ varying vec2 vUv;
 void main(){
   vec2 p = vUv - 0.5;
   float spot = exp(-dot(p,p) * 24.0);
-  gl_FragColor = vec4(vColor * spot * 0.16 * uLights * lightFog(distance(cameraPosition,vPos)),1.0);
+  gl_FragColor = vec4(vColor * spot * 0.16 * uLights * lightFog(vPos),1.0);
 }
 `;
 
@@ -400,7 +401,7 @@ void main(){
   float d = distance(cameraPosition,position);
   float size = uPixelScale * 3.2 / max(d,1.0);
   gl_PointSize = clamp(size,2.0,10.0);
-  vGlow = tint * uLights * lightFog(d) * min(1.0, size * size * 0.25);
+  vGlow = tint * uLights * lightFog(position) * min(1.0, size * size * 0.25);
   gl_Position = projectionMatrix * viewMatrix * vec4(position,1.0);
 }
 `;

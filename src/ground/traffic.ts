@@ -186,7 +186,7 @@ void main() {
   }
   float dist = length(eye);
   float facing = dot(forward, (cameraPosition - world) / dist);
-  float fade = smoothstep(0.0, 14.0, min(distanceAlong, aPath.z - distanceAlong)) * lightFog(dist);
+  float fade = smoothstep(0.0, 14.0, min(distanceAlong, aPath.z - distanceAlong)) * lightFog(world);
   vBody = vec4(gl_PointSize, halfLength, detail, fade);
   vShape = van;
   float bridgeTraffic = rainbowBridgeDeck(world - vec3(0.0, 0.9, 0.0)) * uLights;

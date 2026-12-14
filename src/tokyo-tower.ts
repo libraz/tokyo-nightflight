@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SharedUniforms } from './environment.ts';
 import { projectLonLat } from './geo.ts';
-import { ATMOSPHERE_GLSL } from './shader-chunks.ts';
+import { ATMOSPHERE_GLSL, FOG_GLSL } from './shader-chunks.ts';
 
 const HEIGHT = 333;
 const ORIENTATION = THREE.MathUtils.degToRad(-12.5);
@@ -275,8 +275,7 @@ function addContactShadow(group: THREE.Group, uniforms: SharedUniforms): void {
         float spill = (0.13 * exp(-dot(lamp, lamp)) + 0.042 * exp(-abs(edge - 3.0) * 0.19))
           * smoothstep(0.0, 2.0, min(d, edge)) * uLights;
         vec3 tint = vec3(1.0, 0.24, 0.045) * spill / max(0.001, shadow + spill);
-        float dist = distance(vWorld, cameraPosition);
-        float alpha = min(1.0, shadow + spill) * (1.0 - surfaceFog(dist));
+        float alpha = min(1.0, shadow + spill) * (1.0 - surfaceFog(vWorld));
         gl_FragColor = vec4(tint, alpha);
       }
     `,
@@ -314,7 +313,7 @@ function material(uniforms: SharedUniforms, part: string, gain = 1): THREE.Shade
       varying vec3 vWorld, vLocal, vNormal;
       uniform float uGain;
       uniform float uTime;
-      ${ATMOSPHERE_GLSL}
+      ${FOG_GLSL}
       vec3 diamondVeilColor(float month) {
         float m = month - 1.0;
         if (m < 0.5) return vec3(1.0, 0.55, 0.08); // Reborn Yellow
@@ -451,9 +450,8 @@ function material(uniforms: SharedUniforms, part: string, gain = 1): THREE.Shade
           paint = vec3(0.45,0.01,0.0);
           lit = vec3(2.6,0.025,0.008) * (0.6 + 0.4*sin(uTime*2.1));
         #endif
-        float dist = distance(cameraPosition, vWorld);
         vec3 color = paint * (uAmbient + uKeyColor * (0.12 + direct));
-        gl_FragColor = vec4(mix(color,hazeColor(vWorld),surfaceFog(dist)) + lit*uLights*lightFog(dist),1.0);
+        gl_FragColor = vec4(applyFog(color,vWorld) + lit*uLights*lightFog(vWorld),1.0);
       }
     `,
   });

@@ -28,16 +28,12 @@
     "look": "Drag — look around",
     "speed": "Scroll — speed",
     "pause": "Space — pause",
-    "time": "T — day / night",
+    "time": "T — daylight",
     "reset": "Double-click — reset view",
     "hud": "H — hide text",
     "wireframe": "W — wireframe rendering",
     "pinch": "Pinch — speed",
     "doubleTap": "Double-tap — reset view"
-  },
-  "mode": {
-    "toDay": "Switch to day",
-    "toNight": "Switch to night"
   },
   "music": {
     "on": "♫ ON",
@@ -56,6 +52,7 @@
   "menu": {
     "label": "Menu",
     "controls": "Controls",
+    "debug": "Debug",
     "data": "Data",
     "language": "Language",
     "speed": "Speed"
