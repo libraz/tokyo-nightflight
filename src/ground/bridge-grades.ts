@@ -107,6 +107,7 @@ interface Span {
   start: number;
   end: number;
   y: number;
+  approachRise?: number;
 }
 
 function grade(
@@ -135,6 +136,10 @@ function grade(
     for (const span of spans) {
       if (span.y <= y) continue;
       const distance = Math.max(span.start - s, s - span.end, 0);
+      if (span.approachRise !== undefined) {
+        y = Math.max(y, span.y - distance * span.approachRise);
+        continue;
+      }
       const run = (span.y - ROAD_Y) / rise;
       if (distance < run)
         y = Math.max(y, MathUtils.lerp(span.y, ROAD_Y, MathUtils.smoothstep(distance, 0, run)));
@@ -311,10 +316,25 @@ export function prepareTransport(data: GroundData, nodes: ReturnType<typeof junc
         path.zs[north] === 5816 &&
         ((path.xs[north] === 6 && path.xs[south] === -87.5 && path.zs[south] === 6959.5) ||
           (path.xs[north] === 9.5 && path.xs[south] === -83 && path.zs[south] === 6960));
-      const y = aboveExpressway ? 22.8 : ROAD_Y + 6.5 * decks;
+      // Kachidoki's surveyed deck reaches 8.32 m. Keep both carriageways
+      // just above it and descend at the maximum street grade on each bank.
+      const kachidoki =
+        road[0] === 1 &&
+        level === 1 &&
+        ((path.xs[north] === 2002.5 &&
+          path.zs[north] === 979.5 &&
+          path.xs[south] === 2150.5 &&
+          path.zs[south] === 1176.5) ||
+          (path.xs[north] === 1996.5 &&
+            path.zs[north] === 983 &&
+            path.xs[south] === 2144 &&
+            path.zs[south] === 1181.5));
+      const y = aboveExpressway ? 22.8 : kachidoki ? 8.35 : ROAD_Y + 6.5 * decks;
+      const approachRise = kachidoki ? 0.09 : undefined;
       const last = spans.at(-1);
-      if (last && last.end === start && last.y === y) last.end = end;
-      else spans.push({ start, end, y });
+      if (last && last.end === start && last.y === y && last.approachRise === approachRise)
+        last.end = end;
+      else spans.push({ start, end, y, approachRise });
     }
     if (!path || path.direction) continue;
     const crossings = shinagawaCrossingStations(path, road[0]);

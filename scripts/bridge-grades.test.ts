@@ -93,6 +93,37 @@ test('mapped station crossings preserve both directions of grade separation', ()
   }
 });
 
+test('Kachidoki Bridge deck and approaches follow the mapped elevation in both directions', () => {
+  const data: GroundData = JSON.parse(
+    readFileSync(new URL('../public/data/ground.json', import.meta.url), 'utf8'),
+  );
+  const paths = prepareTransport(data, junctions(data));
+  for (const [nx, nz, sx, sz] of [
+    [2002.5, 979.5, 2150.5, 1176.5],
+    [1996.5, 983, 2144, 1181.5],
+  ]) {
+    const path = [...paths.values()].find((p) => p.xs.some((x, i) => x === nx && p.zs[i] === nz));
+    assert.ok(path);
+    const north = path.xs.findIndex((x, i) => x === nx && path.zs[i] === nz);
+    const south = path.xs.findIndex((x, i) => x === sx && path.zs[i] === sz);
+    assert.ok(south >= 0);
+    const start = Math.min(north, south);
+    const end = Math.max(north, south);
+    for (let i = start; i <= end; i++) assert.equal(path.ys[i], 8.35);
+    for (const [edge, direction] of [
+      [start, -1],
+      [end, 1],
+    ]) {
+      const landing = path.along.findIndex((s) => {
+        const distance = direction * (s - path.along[edge]);
+        return distance >= 95 && distance <= 125;
+      });
+      assert.ok(landing >= 0);
+      assert.ok(Math.abs(path.ys[landing] - ROAD_Y) < 0.01);
+    }
+  }
+});
+
 test('an elevated turn continues onto a side street and a second short link', () => {
   const bridge = [2, 0, -150, 0, 0, 0, 150, 0];
   const branch = [3, 0, 0, 0, 0, 20];
