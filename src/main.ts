@@ -2,7 +2,8 @@
  * @file Entry point: renderer, scene assembly, input and the frame loop.
  *
  * `?at=<0..1>` starts the flight part-way round the route, `?paused` holds it there,
- * `?time=day` starts in daylight and `?photos=off` leaves every building untextured.
+ * `?time=day` starts in daylight and `?photos=on|off` overrides whether wards with photo
+ * textures use them (off by default on handhelds).
  * `?probe` holds the resolution scale at 1 and exposes `window.__nightflightProbe` for
  * `scripts/capture.ts`; `?quality=low|high` overrides the device's rendering tier.
  */
@@ -79,10 +80,12 @@ const probing = probeRequested(window.location.search);
 const uniforms = createUniforms();
 const environment = new Environment(uniforms, params.get('time') === 'day');
 const sky = new Sky(uniforms);
+// Photo atlases filled half the handheld tile cache and crowded out building geometry.
+const photos = params.get('photos') ?? (touchFirst ? 'off' : 'on');
 const city = new City(
   camera,
   uniforms,
-  params.get('photos') !== 'off',
+  photos !== 'off',
   touchFirst ? HANDHELD_TILE_BUDGET : DESKTOP_TILE_BUDGET,
 );
 const landmarks = [
