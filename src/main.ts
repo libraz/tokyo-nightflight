@@ -428,7 +428,7 @@ function frame(): void {
     : null;
   if (preview) flight.preview(preview);
   city.update(preview);
-  hud.update(camera, flight.paused ? 0 : flight.speed);
+  hud.update(camera, flight.speed);
 
   imagery?.update(camera, environment.needsDaylight, wireframe, revealed ? preview : null);
   const starting = !revealed;

@@ -7,6 +7,7 @@
  */
 import type * as THREE from 'three';
 import { touchFirst } from './device.ts';
+import { MAX_SPEED, MIN_SPEED } from './flight.ts';
 import { projectLonLat } from './geo.ts';
 import { LANGUAGE_PARAM, language, languages, setLanguage, t } from './i18n.ts';
 
@@ -49,6 +50,19 @@ const AREAS: Area[] = [
 const HINTS = touchFirst ? ['pinch'] : ['look', 'speed', 'pause', 'reset', 'hud'];
 /** Speed change per press of the menu's slower and faster buttons. */
 const SPEED_STEP = 1.25;
+/** Slider resolution; the slider maps onto the speed range logarithmically, like the buttons step it. */
+const SPEED_SLIDER_STEPS = 1000;
+const MS_TO_KMH = 3.6;
+
+/** Slider position in [0, SPEED_SLIDER_STEPS] for a ground speed in m/s. */
+function speedToSlider(speed: number): number {
+  return (Math.log(speed / MIN_SPEED) / Math.log(MAX_SPEED / MIN_SPEED)) * SPEED_SLIDER_STEPS;
+}
+
+/** Ground speed in m/s for a slider position. */
+function sliderToSpeed(position: number): number {
+  return MIN_SPEED * (MAX_SPEED / MIN_SPEED) ** (position / SPEED_SLIDER_STEPS);
+}
 
 /** What the controls do; the HUD only reflects the state it is told about. */
 export interface HudActions {
@@ -64,14 +78,32 @@ export interface HudActions {
 const PAUSE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" class="hud-icon-pause" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="3" width="2.5" height="10" rx="0.5"/><rect x="9.5" y="3" width="2.5" height="10" rx="0.5"/></svg>`;
 const PLAY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" class="hud-icon-play" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5z"/></svg>`;
 
-/** Data sources credited in the menu: locale key under `credit`, and the page each links to. */
-const CREDITS: [key: string, url: string][] = [
-  ['plateau', 'https://www.mlit.go.jp/plateau/'],
-  ['osm', 'https://www.openstreetmap.org/copyright'],
-  ['openmaptiles', 'https://www.openmaptiles.org/'],
-  ['openfreemap', 'https://openfreemap.org'],
-  ['gsi', 'https://maps.gsi.go.jp/development/ichiran.html'],
-  ['notices', `${import.meta.env.BASE_URL}THIRD-PARTY-NOTICES.txt`],
+/** 16px line icons for the menu's links, drawn on one grid with one stroke. */
+const LINK_ICONS = {
+  building:
+    '<path d="M3 14V3.5L9 2v12M9 6h4v8M1.5 14h13"/><path d="M5.5 5.5v0M5.5 8v0M5.5 10.5v0M11 8.5v0M11 11v0"/>',
+  road: '<path d="M5 2 3 14M11 2l2 12M8 2.5v2M8 7v2M8 11.5v2"/>',
+  layers: '<path d="M8 2 14 5 8 8 2 5Z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/>',
+  map: '<path d="M2 4 6 2.5 10 4l4-1.5V12L10 13.5 6 12l-4 1.5Z"/><path d="M6 2.5V12M10 4v9.5"/>',
+  terrain: '<path d="M1.5 13.5 6 6l3 4.5 2-3 3.5 6Z"/><circle cx="11.5" cy="3.5" r="1.3"/>',
+  document: '<path d="M3.5 1.5h6l3 3v10h-9Z"/><path d="M9.5 1.5v3h3M6 8h4.5M6 10.5h4.5"/>',
+} as const;
+type LinkIcon = keyof typeof LINK_ICONS;
+const EXTERNAL_ICON = '<path d="M5 11 11 5M6.5 5H11v4.5"/>';
+
+/** Data sources credited in the menu: locale key under `credit`, the page it links to, its icon. */
+const CREDITS: [key: string, url: string, icon: LinkIcon][] = [
+  ['plateau', 'https://www.mlit.go.jp/plateau/', 'building'],
+  ['osm', 'https://www.openstreetmap.org/copyright', 'road'],
+  ['openmaptiles', 'https://www.openmaptiles.org/', 'layers'],
+  ['openfreemap', 'https://openfreemap.org', 'map'],
+  ['gsi', 'https://maps.gsi.go.jp/development/ichiran.html', 'terrain'],
+];
+/** The licences of the bundled software; listed apart from the data sources. */
+const NOTICES: [key: string, url: string, icon: LinkIcon] = [
+  'notices',
+  `${import.meta.env.BASE_URL}THIRD-PARTY-NOTICES.txt`,
+  'document',
 ];
 
 /** The label names the ground this far ahead of the camera, where the view is centred. */
@@ -83,8 +115,10 @@ const LABEL_PASSED = 150;
 /** The named district keeps its label this much farther out, so a boundary does not flicker. */
 const LABEL_HOLD = 1.3;
 const HINT_VISIBLE_MS = 9000;
-/** Locale keys under `intro.notes`, in the order they are listed. */
-const NOTES = ['load', 'music', 'flashing', 'fiction'];
+/** Locale keys under `intro.notes`, in the order they are listed; a phone runs warm and on mobile data. */
+const NOTES = touchFirst
+  ? ['loadTouch', 'data', 'music', 'flashing', 'fiction']
+  : ['load', 'music', 'flashing', 'fiction'];
 /** Loading-stage locale key under `loading`, by the percentage it starts at. */
 const LOADING_STAGES: [from: number, key: string][] = [
   [0, 'ground'],
@@ -197,6 +231,30 @@ function link(text: string, href: string): HTMLAnchorElement {
   return node;
 }
 
+function lineIcon(paths: string, className: string): Element {
+  return svg(
+    `<svg xmlns="http://www.w3.org/2000/svg" class="${className}" viewBox="0 0 16 16" aria-hidden="true" focusable="false">${paths}</svg>`,
+  );
+}
+
+/** A menu link opening in a new tab: icon, the source's name over what it provides, and an arrow. */
+function sourceLink(key: string, url: string, icon: LinkIcon): HTMLAnchorElement {
+  const node = link('', url);
+  node.target = '_blank';
+  node.rel = 'noopener';
+  const text = element('span', 'hud-menu-link-text');
+  text.append(
+    element('span', 'hud-menu-link-name', t(`credit.${key}.name`)),
+    element('span', 'hud-menu-link-role', t(`credit.${key}.role`)),
+  );
+  node.append(
+    lineIcon(LINK_ICONS[icon], 'hud-menu-link-icon'),
+    text,
+    lineIcon(EXTERNAL_ICON, 'hud-menu-link-external'),
+  );
+  return node;
+}
+
 function list(className: string, items: HTMLElement[]): HTMLElement {
   const node = element('ul', className);
   for (const item of items) {
@@ -207,16 +265,17 @@ function list(className: string, items: HTMLElement[]): HTMLElement {
   return node;
 }
 
-/** A labelled checkbox row; `onChange` receives the new state. */
+/** A labelled on/off switch row; `onChange` receives the new state. */
 function toggleControl(
   checkbox: HTMLInputElement,
   label: HTMLElement,
   onChange: (enabled: boolean) => void,
 ): HTMLElement {
   checkbox.type = 'checkbox';
+  checkbox.setAttribute('role', 'switch');
   checkbox.addEventListener('change', () => onChange(checkbox.checked));
   const node = element('label', 'hud-menu-toggle');
-  node.append(checkbox, label);
+  node.append(label, checkbox, element('span', 'hud-menu-switch'));
   return node;
 }
 
@@ -285,9 +344,13 @@ export class Hud {
   private readonly menuButton = element('button', 'hud-menu-button');
   private readonly pauseButton = element('button', 'hud-pause-button');
   private readonly speedLabel = element('span', 'hud-menu-speed-label');
+  private readonly speedSetting = element('output', 'hud-menu-speed-value');
+  private readonly speedSlider = document.createElement('input');
   private readonly slowerButton = element('button', 'hud-menu-speed-button', '−');
   private readonly fasterButton = element('button', 'hud-menu-speed-button', '+');
   private readonly speedControl = element('div', 'hud-menu-speed');
+  /** Flight speed in m/s, kept while paused so the menu still shows the setting. */
+  private flightSpeed = 0;
   private paused = false;
   private readonly menu = element('div', 'hud-menu');
   private readonly wireframeCheckbox = document.createElement('input');
@@ -342,7 +405,21 @@ export class Hud {
       button.setAttribute('type', 'button');
       button.addEventListener('click', () => actions.adjustSpeed(factor));
     }
-    this.speedControl.append(this.speedLabel, this.slowerButton, this.fasterButton);
+    this.speedSlider.type = 'range';
+    this.speedSlider.className = 'hud-menu-speed-slider';
+    this.speedSlider.min = '0';
+    this.speedSlider.max = String(SPEED_SLIDER_STEPS);
+    this.speedSlider.step = '1';
+    this.speedSlider.addEventListener('input', () => {
+      if (this.flightSpeed > 0) {
+        actions.adjustSpeed(sliderToSpeed(Number(this.speedSlider.value)) / this.flightSpeed);
+      }
+    });
+    const speedHead = element('div', 'hud-menu-speed-head');
+    speedHead.append(this.speedLabel, this.speedSetting);
+    const speedRow = element('div', 'hud-menu-speed-row');
+    speedRow.append(this.slowerButton, this.speedSlider, this.fasterButton);
+    this.speedControl.append(speedHead, speedRow);
 
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
@@ -480,6 +557,7 @@ export class Hud {
     this.daylightLabel.textContent = t('hint.time');
     this.wireframeLabel.textContent = t('hint.wireframe');
     this.speedLabel.textContent = t('menu.speed');
+    this.speedSlider.setAttribute('aria-label', t('menu.speed'));
     this.altitudeReadoutLabel.textContent = t('stats.altitude');
     this.speedReadoutLabel.textContent = t('stats.speed');
     this.slowerButton.setAttribute('aria-label', t('speed.slower'));
@@ -569,12 +647,14 @@ export class Hud {
 
   private fillMenu(): void {
     const controls = HINTS.map((key) => element('span', '', t(`hint.${key}`)));
-    const credits = CREDITS.map(([key, url]) => {
-      const node = link(t(`credit.${key}`), url);
-      node.target = '_blank';
-      node.rel = 'noopener';
-      return node;
-    });
+    const sources = element('div', '');
+    sources.append(
+      list(
+        'hud-menu-links',
+        CREDITS.map(([key, url, icon]) => sourceLink(key, url, icon)),
+      ),
+      list('hud-menu-links hud-menu-licenses', [sourceLink(...NOTICES)]),
+    );
     const choices = this.languageLinks(() => this.menu);
     this.menu.replaceChildren(
       section(t('menu.controls'), list('hud-menu-controls', [...controls, this.speedControl])),
@@ -582,7 +662,7 @@ export class Hud {
         t('menu.debug'),
         list('hud-menu-controls', [this.daylightControl, this.wireframeControl]),
       ),
-      section(t('menu.data'), list('hud-menu-links', credits)),
+      section(t('menu.data'), sources),
       section(t('menu.language'), list('hud-menu-languages', choices)),
     );
   }
@@ -696,12 +776,27 @@ export class Hud {
       if (this.shownArea === null) this.swapArea();
       else this.areaBlock.classList.add('is-changing');
     }
+    if (speed !== this.flightSpeed) {
+      this.flightSpeed = speed;
+      this.showSpeedSetting(speed);
+    }
     const altitude = Math.round(camera.position.y / 5) * 5;
-    if (altitude === this.lastAltitude && speed === this.lastSpeed) return;
+    const ground = this.paused ? 0 : speed;
+    if (altitude === this.lastAltitude && ground === this.lastSpeed) return;
     this.lastAltitude = altitude;
-    this.lastSpeed = speed;
+    this.lastSpeed = ground;
     this.altitudeValue.textContent = this.number.format(altitude);
-    this.speedValue.textContent = this.number.format(speed * 3.6);
+    this.speedValue.textContent = this.number.format(ground * MS_TO_KMH);
+  }
+
+  /** Mirrors the flight speed in the menu's value and slider. */
+  private showSpeedSetting(speed: number): void {
+    const text = `${this.number.format(speed * MS_TO_KMH)} km/h`;
+    this.speedSetting.textContent = text;
+    this.speedSlider.value = String(Math.round(speedToSlider(speed)));
+    this.speedSlider.setAttribute('aria-valuetext', text);
+    const fill = (Number(this.speedSlider.value) / SPEED_SLIDER_STEPS) * 100;
+    this.speedSlider.style.setProperty('--fill', `${fill}%`);
   }
 
   /** The district nearest the lead point that is not yet behind the camera, if any is close. */

@@ -18,6 +18,8 @@
     "notesHeading": "Before you start",
     "notes": {
       "load": "Uses a lot of GPU and memory. On a laptop, plug in the power.",
+      "loadTouch": "Uses a lot of GPU and memory, so the device may get warm and the battery drains faster.",
+      "data": "The city streams in as you fly, which uses a lot of data. Wi-Fi is recommended.",
       "music": "Background music starts with the flight. The button at the bottom right stops it.",
       "flashing": "Contains flashing lights.",
       "fiction": "The terrain and buildings come from real data, but parts of the city are dramatised and differ from the real streets."
@@ -61,12 +63,30 @@
   },
   "credit": {
     "short": "Data: PLATEAU (MLIT Japan) · © OpenStreetMap contributors · GSI Japan",
-    "plateau": "Buildings: PLATEAU, MLIT Japan (modified)",
-    "osm": "Roads and water: © OpenStreetMap contributors",
-    "openmaptiles": "Tile schema: © OpenMapTiles",
-    "openfreemap": "Tiles: OpenFreeMap",
-    "gsi": "Aerial photos and processed elevation tiles: Geospatial Information Authority of Japan",
-    "notices": "Open-source licenses"
+    "plateau": {
+      "name": "PLATEAU, MLIT Japan",
+      "role": "Buildings (modified)"
+    },
+    "osm": {
+      "name": "© OpenStreetMap contributors",
+      "role": "Roads and water"
+    },
+    "openmaptiles": {
+      "name": "© OpenMapTiles",
+      "role": "Tile schema"
+    },
+    "openfreemap": {
+      "name": "OpenFreeMap",
+      "role": "Map tiles"
+    },
+    "gsi": {
+      "name": "Geospatial Information Authority of Japan",
+      "role": "Aerial photos and elevation tiles (processed)"
+    },
+    "notices": {
+      "name": "Open-source licenses",
+      "role": "Notices for the software used"
+    }
   },
   "area": {
     "odaiba": { "name": "Odaiba", "sub": "お台場" },

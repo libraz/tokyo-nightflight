@@ -55,8 +55,9 @@ const MAX_PREVIEW_DISTANCE = 800;
 const BANK_AHEAD = 320;
 const BASE_PITCH = -0.3;
 const MAX_ROLL = 0.1;
-const MIN_SPEED = 20;
-const MAX_SPEED = 400;
+/** Ground-speed limits in m/s. */
+export const MIN_SPEED = 20;
+export const MAX_SPEED = 400;
 
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));

@@ -18,6 +18,8 @@
     "notesHeading": "はじめる前に",
     "notes": {
       "load": "GPU とメモリを多く使います。ノート PC では電源につないでのご利用をおすすめします。",
+      "loadTouch": "GPU とメモリを多く使うため、端末が熱くなりバッテリーの減りが早くなります。",
+      "data": "街のデータを読み込みながら飛ぶため、通信量が多くなります。Wi-Fi でのご利用をおすすめします。",
       "music": "開始すると BGM が流れます。右下のボタンで止められます。",
       "flashing": "点滅する光の表現が含まれます。",
       "fiction": "地形と建物は実在のデータに基づきますが、演出のため実際の街並みと異なる部分があります。"
@@ -61,12 +63,30 @@
   },
   "credit": {
     "short": "データ: 国土交通省 PLATEAU ・ © OpenStreetMap contributors ・ 国土地理院",
-    "plateau": "建物: 国土交通省 PLATEAU（加工して使用）",
-    "osm": "道路・水域: © OpenStreetMap contributors",
-    "openmaptiles": "タイルスキーマ: © OpenMapTiles",
-    "openfreemap": "タイル: OpenFreeMap",
-    "gsi": "航空写真・標高タイル（加工）: 国土地理院",
-    "notices": "オープンソースライセンス"
+    "plateau": {
+      "name": "国土交通省 PLATEAU",
+      "role": "建物（加工して使用）"
+    },
+    "osm": {
+      "name": "© OpenStreetMap contributors",
+      "role": "道路・水域"
+    },
+    "openmaptiles": {
+      "name": "© OpenMapTiles",
+      "role": "タイルスキーマ"
+    },
+    "openfreemap": {
+      "name": "OpenFreeMap",
+      "role": "地図タイル"
+    },
+    "gsi": {
+      "name": "国土地理院",
+      "role": "航空写真・標高タイル（加工）"
+    },
+    "notices": {
+      "name": "オープンソースライセンス",
+      "role": "使用しているソフトウェアの表記"
+    }
   },
   "area": {
     "odaiba": { "name": "お台場", "sub": "Odaiba" },
