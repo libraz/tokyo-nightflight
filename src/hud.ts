@@ -78,6 +78,12 @@ const CREDITS: [key: string, url: string][] = [
 
 /** The label names the ground this far ahead of the camera, where the view is centred. */
 const LABEL_LEAD = 700;
+/** A district is named while it lies within this distance of the lead point. */
+const LABEL_RADIUS = 1400;
+/** A district this far behind the camera has been passed and is no longer named. */
+const LABEL_PASSED = 150;
+/** The named district keeps its label this much farther out, so a boundary does not flicker. */
+const LABEL_HOLD = 1.3;
 const HINT_VISIBLE_MS = 9000;
 /** Locale keys under `intro.notes`, in the order they are listed. */
 const NOTES = ['load', 'music', 'flashing', 'fiction'];
@@ -138,6 +144,15 @@ function toggleControl(
   return node;
 }
 
+/** One instrument row: its label, the live value and a fixed unit. */
+function readoutItem(label: HTMLElement, value: HTMLElement, unit: string): HTMLElement {
+  const row = element('div', 'hud-readout-item');
+  const reading = element('dd', '');
+  reading.append(value, element('span', 'hud-readout-unit', unit));
+  row.append(label, reading);
+  return row;
+}
+
 function section(title: string, body: HTMLElement): HTMLElement {
   const node = element('section', 'hud-menu-section');
   node.append(element('h2', 'hud-menu-heading', title), body);
@@ -149,7 +164,11 @@ export class Hud {
   private readonly areaName = element('div', 'hud-area-name');
   private readonly areaSub = element('div', 'hud-area-sub');
   private readonly areaBlock = element('div', 'hud-area');
-  private readonly stats = element('div', 'hud-stats');
+  private readonly readout = element('dl', 'hud-readout');
+  private readonly altitudeReadoutLabel = element('dt', '');
+  private readonly altitudeValue = element('span', 'hud-readout-value');
+  private readonly speedReadoutLabel = element('dt', '');
+  private readonly speedValue = element('span', 'hud-readout-value');
   private readonly hints = element('ul', 'hud-hints');
   private readonly overlay = element('div', 'overlay');
   private readonly loadingProgress = element('div', 'overlay-progress');
@@ -188,16 +207,24 @@ export class Hud {
     const onButton = event.target instanceof Node && this.musicButton.contains(event.target);
     if (!onButton) this.playMusic();
   };
-  private currentArea = '';
+  /** The district the label is heading towards; null while none is near. */
+  private targetArea: Area | null = null;
   private shownArea: Area | null = null;
   private lastAltitude = Number.NaN;
   private lastSpeed = Number.NaN;
   /** Below any real value, so the first report always draws. */
   private loadingPercent = -1;
-  private pendingArea: Area | null = null;
+  /** Swapped in once the fade-out ends; undefined when nothing is waiting. */
+  private pendingArea: Area | null | undefined;
 
   constructor(parent: HTMLElement, actions: HudActions) {
-    this.areaBlock.append(this.areaSub, this.areaName, this.stats);
+    this.areaBlock.append(this.areaSub, this.areaName);
+    // Starts faded out; the first district near the view fades it in.
+    this.areaBlock.classList.add('is-changing');
+    this.readout.append(
+      readoutItem(this.altitudeReadoutLabel, this.altitudeValue, 'm'),
+      readoutItem(this.speedReadoutLabel, this.speedValue, 'km/h'),
+    );
     this.musicButton.setAttribute('type', 'button');
     this.musicButton.addEventListener('click', () => this.toggleMusic());
     this.pauseButton.setAttribute('type', 'button');
@@ -225,7 +252,7 @@ export class Hud {
     const corner = element('div', 'hud-corner');
     this.buildMenu(corner);
     corner.append(this.musicButton, this.pauseButton, this.menuButton, this.menu);
-    this.root.append(this.areaBlock, this.hints, corner);
+    this.root.append(this.readout, this.areaBlock, this.hints, corner);
 
     const loadingTrack = element('span', 'overlay-progress-track');
     this.loadingProgress.setAttribute('role', 'progressbar');
@@ -348,6 +375,8 @@ export class Hud {
     this.daylightLabel.textContent = t('hint.time');
     this.wireframeLabel.textContent = t('hint.wireframe');
     this.speedLabel.textContent = t('menu.speed');
+    this.altitudeReadoutLabel.textContent = t('stats.altitude');
+    this.speedReadoutLabel.textContent = t('stats.speed');
     this.slowerButton.setAttribute('aria-label', t('speed.slower'));
     this.fasterButton.setAttribute('aria-label', t('speed.faster'));
     this.setPaused(this.paused);
@@ -494,38 +523,53 @@ export class Hud {
   }
 
   update(camera: THREE.PerspectiveCamera, speed: number): void {
-    const yaw = camera.rotation.y;
-    const x = camera.position.x - Math.sin(yaw) * LABEL_LEAD;
-    const z = camera.position.z - Math.cos(yaw) * LABEL_LEAD;
-    let nearest = AREAS[0];
-    let best = Number.POSITIVE_INFINITY;
-    for (const candidate of AREAS) {
-      const d = (candidate.x - x) ** 2 + (candidate.z - z) ** 2;
-      if (d < best) {
-        best = d;
-        nearest = candidate;
-      }
-    }
-    if (nearest.id !== this.currentArea) {
-      this.currentArea = nearest.id;
-      this.pendingArea = nearest;
-      if (this.areaName.textContent === '') this.swapArea();
+    const target = this.nearArea(camera);
+    if (target !== this.targetArea) {
+      this.targetArea = target;
+      this.pendingArea = target;
+      // Nothing on screen to fade out first.
+      if (this.shownArea === null) this.swapArea();
       else this.areaBlock.classList.add('is-changing');
     }
     const altitude = Math.round(camera.position.y / 5) * 5;
     if (altitude === this.lastAltitude && speed === this.lastSpeed) return;
     this.lastAltitude = altitude;
     this.lastSpeed = speed;
-    this.stats.textContent = t('stats', {
-      altitude: this.number.format(altitude),
-      speed: this.number.format(speed * 3.6),
-    });
+    this.altitudeValue.textContent = this.number.format(altitude);
+    this.speedValue.textContent = this.number.format(speed * 3.6);
+  }
+
+  /** The district nearest the lead point that is not yet behind the camera, if any is close. */
+  private nearArea(camera: THREE.PerspectiveCamera): Area | null {
+    const yaw = camera.rotation.y;
+    const forwardX = -Math.sin(yaw);
+    const forwardZ = -Math.cos(yaw);
+    const x = camera.position.x + forwardX * LABEL_LEAD;
+    const z = camera.position.z + forwardZ * LABEL_LEAD;
+    let nearest: Area | null = null;
+    let best = Number.POSITIVE_INFINITY;
+    for (const candidate of AREAS) {
+      const ahead =
+        (candidate.x - camera.position.x) * forwardX + (candidate.z - camera.position.z) * forwardZ;
+      if (ahead < -LABEL_PASSED) continue;
+      const radius = candidate === this.targetArea ? LABEL_RADIUS * LABEL_HOLD : LABEL_RADIUS;
+      const d = Math.hypot(candidate.x - x, candidate.z - z);
+      if (d < radius && d < best) {
+        best = d;
+        nearest = candidate;
+      }
+    }
+    return nearest;
   }
 
   private swapArea(): void {
-    if (!this.pendingArea) return;
-    this.showArea(this.pendingArea);
-    this.pendingArea = null;
+    if (this.pendingArea === undefined) return;
+    const next = this.pendingArea;
+    this.pendingArea = undefined;
+    this.shownArea = next;
+    // With no district near, the label stays faded out.
+    if (!next) return;
+    this.showArea(next);
     this.areaBlock.classList.remove('is-changing');
   }
 

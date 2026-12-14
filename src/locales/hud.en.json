@@ -23,7 +23,10 @@
       "fiction": "The terrain and buildings come from real data, but parts of the city are dramatised and differ from the real streets."
     }
   },
-  "stats": "Altitude {{altitude}} m · {{speed}} km/h",
+  "stats": {
+    "altitude": "Altitude",
+    "speed": "Speed"
+  },
   "hint": {
     "look": "Drag — look around",
     "speed": "Scroll — speed",

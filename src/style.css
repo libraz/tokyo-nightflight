@@ -93,7 +93,7 @@ canvas:active {
 }
 
 .hud-area-name {
-  margin: 6px 0 12px;
+  margin: 6px 0 0;
   font-family: var(--serif);
   font-size: clamp(30px, 4.4vw, 58px);
   font-weight: 300;
@@ -105,10 +105,45 @@ canvas:active {
   letter-spacing: 0.03em;
 }
 
-.hud-stats {
-  font-size: 12px;
-  letter-spacing: 0.12em;
+/* Flight instruments, kept apart from the district caption so neither reads as the other. */
+.hud-readout {
+  position: absolute;
+  top: var(--edge-top);
+  left: var(--edge-left);
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 4px;
+  margin: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--hairline);
+  user-select: none;
+}
+
+.hud-readout-item,
+.hud-readout dd {
+  display: contents;
+}
+
+.hud-readout dt {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  color: var(--ink-dim);
+}
+
+.hud-readout-value {
+  min-width: 4ch;
+  font-size: 15px;
+  letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.hud-readout-unit {
+  margin-left: -9px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
   color: var(--ink-dim);
 }
 
@@ -906,6 +941,8 @@ canvas:active {
       visibility 0.15s;
   }
 
+  .hud-area,
+  .hud-area.is-changing,
   .hud-menu,
   .hud-menu.is-open {
     transform: none;
