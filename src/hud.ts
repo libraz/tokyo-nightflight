@@ -46,9 +46,7 @@ const AREAS: Area[] = [
 ];
 
 /** Locale keys under `hint`, in the order they are listed; touch has no keys to press. */
-const HINTS = touchFirst
-  ? ['look', 'pinch', 'doubleTap']
-  : ['look', 'speed', 'pause', 'reset', 'hud'];
+const HINTS = touchFirst ? ['pinch'] : ['look', 'speed', 'pause', 'reset', 'hud'];
 /** Speed change per press of the menu's slower and faster buttons. */
 const SPEED_STEP = 1.25;
 

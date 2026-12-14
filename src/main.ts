@@ -218,8 +218,11 @@ window.addEventListener('resize', resize);
 resize();
 
 const canvas = renderer.domElement;
+// Handhelds keep the route's heading, so the look-ahead view already covers what comes next.
+const freeLook = !touchFirst;
 attachGestures(canvas, {
   look(dx, dy) {
+    if (!freeLook) return;
     flight.yawOffset -= dx * LOOK_SENSITIVITY;
     flight.pitchOffset -= dy * LOOK_SENSITIVITY;
   },

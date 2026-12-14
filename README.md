@@ -61,17 +61,17 @@ The page does not load buildings from PLATEAU directly. `yarn tiles` downloads t
 
 The page opens on a start screen with a short description and a few notes; nothing heavy loads until you press Take off.
 
-| Input                     | Action                     |
-| ------------------------- | -------------------------- |
-| Drag                      | Look around                |
-| Double-click / double-tap | Reset the view             |
-| Wheel / pinch             | Change speed               |
-| Space / pause button      | Pause                      |
-| T                         | Switch day and night       |
-| H                         | Hide or show the text      |
-| W                         | Toggle wireframe rendering |
+| Input                | Action                     |
+| -------------------- | -------------------------- |
+| Drag                 | Look around                |
+| Double-click         | Reset the view             |
+| Wheel / pinch        | Change speed               |
+| Space / pause button | Pause                      |
+| T                    | Switch day and night       |
+| H                    | Hide or show the text      |
+| W                    | Toggle wireframe rendering |
 
-On phones and tablets the page renders fewer pixels and keeps a smaller tile cache. The menu also has buttons for speed and a wireframe switch.
+On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels and keeps a smaller tile cache. The menu also has buttons for speed and a wireframe switch.
 
 Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the Take off press and is on by default. The track was generated with Suno and normalized to −23 LUFS with libsonare.
 
