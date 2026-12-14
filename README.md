@@ -25,7 +25,7 @@ Tokyo Night Flight flies a camera over central Tokyo at night, in your browser. 
 - Ordinary building facades range from white and beige to brown, dark and metal panel. They weather toward the ground and darken at their foot and along narrow streets.
 - Street lamps and signs light the lower floors beside them, and glazing reflects the lit windows across the street.
 - A low haze thickens with distance and takes on the colour of the city lights beneath it.
-- One sun altitude drives all lighting. Daylight, with aerial photography on the ground, is in the debug menu.
+- One sun altitude drives all lighting. Daylight, with aerial photography on the ground, is on the menu's Flight tab.
 - Cloud, cirrus, moon and stars, with bloom and tone mapping on top.
 
 ## Screenshots
@@ -73,13 +73,13 @@ The page opens on a start screen with a short description and a few notes, which
 
 Altitude and ground speed show in the upper left, and the name of the district ahead appears in the lower left.
 
-The menu shows the current speed in km/h, with − and + buttons and a slider. The day view and the wireframe view have their own switches there.
+The menu has Flight, Controls and About tabs; phones and tablets skip Controls. Flight shows the current speed in km/h, with − and + buttons and a slider, and has switches for the day view and the wireframe view.
 
-On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels, loads coarser building detail into a smaller tile cache, and caps the speed at about 580 km/h so loading keeps up. Add `?quality=low` or `?quality=high` to the URL to override the rendering tier the device picks.
+On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels, keeps a smaller tile cache, and caps the speed at about 360 km/h so loading keeps up. Wards with photo textures are drawn with procedural facades there instead, leaving the cache to the buildings; `?photos=on` or `?photos=off` picks either on any device. Add `?quality=low` or `?quality=high` to the URL to override the rendering tier the device picks.
 
 Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the Take off press and is on by default. The track was generated with Suno and normalized to −23 LUFS with libsonare.
 
-The menu button in the corner lists these controls and the data credits, and switches language. Text is English or Japanese, following the browser; `?lang=ja` or `?lang=en` in the URL picks one.
+Controls lists these inputs. About links to the source code, lists the data credits and switches language. The start screen and the menu's GitHub button also link to this repository. Text is English or Japanese, following the browser; `?lang=ja` or `?lang=en` in the URL picks one.
 
 ## Data and credits
 
