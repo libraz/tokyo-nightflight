@@ -57,11 +57,11 @@ const BANK_AHEAD = 320;
 const BASE_PITCH = -0.3;
 const MAX_ROLL = 0.1;
 /**
- * Ground-speed limits in m/s. Handheld tile loading falls behind above about 160 m/s,
- * where the look-ahead view reaches the route only a few seconds ahead.
+ * Ground-speed limits in m/s. Under emulated mobile limits, 160 m/s left a quarter of the
+ * leaf tiles within 2 km missing; at 100 m/s fewer than 2% were.
  */
 export const MIN_SPEED = 20;
-export const MAX_SPEED = touchFirst ? 160 : 400;
+export const MAX_SPEED = touchFirst ? 100 : 400;
 
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
