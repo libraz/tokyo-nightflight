@@ -15,11 +15,14 @@ export interface TierSettings {
   lampSpan: number;
   /** Side of the openness map, in texels. */
   openSize: number;
+  /** Multiplier on haze density for surfaces and lights alike. */
+  hazeScale: number;
 }
 
 const TIERS: Record<Quality, TierSettings> = {
-  high: { detailFar: 1800, lampSize: 2048, lampSpan: 4096, openSize: 4096 },
-  low: { detailFar: 1200, lampSize: 1024, lampSpan: 3072, openSize: 2048 },
+  high: { detailFar: 1800, lampSize: 2048, lampSpan: 4096, openSize: 4096, hazeScale: 1 },
+  // Handhelds load leaf tiles about 4 km out; denser haze hides that edge.
+  low: { detailFar: 1200, lampSize: 1024, lampSpan: 3072, openSize: 2048, hazeScale: 3.8 },
 };
 
 /** The `quality` parameter when it names a tier exactly; otherwise the device decides. */

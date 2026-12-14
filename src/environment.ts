@@ -31,6 +31,8 @@ export type SharedUniforms = {
   uSkytree: THREE.IUniform<THREE.Vector4>;
   uPixelScale: THREE.IUniform<number>;
   uFogDensity: THREE.IUniform<number>;
+  /** Tier multiplier on `uFogDensity`. */
+  uHazeScale: THREE.IUniform<number>;
   /** Haze layer: scale height in metres and sea-level density in 1/m. */
   uFogLayer: THREE.IUniform<THREE.Vector2>;
   /** Unit vector to the sun, which may be below the horizon. */
@@ -283,6 +285,7 @@ export function createUniforms(): SharedUniforms {
     },
     uPixelScale: { value: 1 },
     uFogDensity: { value: 1 / 20000 },
+    uHazeScale: { value: tierSettings(currentQuality()).hazeScale },
     uFogLayer: { value: new THREE.Vector2(60, 4.0e-4) },
     uSunDir: { value: new THREE.Vector3(0, -1, 0) },
     uKeyDir: { value: new THREE.Vector3(0, 1, 0) },

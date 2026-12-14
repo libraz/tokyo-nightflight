@@ -97,6 +97,7 @@ export const ATMOSPHERE_GLSL = /* glsl */ `
 #define ATMOSPHERE_GLSL
 uniform vec3 uTokyo;
 uniform float uFogDensity;
+uniform float uHazeScale;
 // Haze layer: x is its scale height (m), y its density at sea level (1/m).
 uniform vec2 uFogLayer;
 uniform vec3 uSunDir;
@@ -144,7 +145,7 @@ float layerDepth(vec3 p, float dist) {
 // Surfaces dissolve into haze faster than light sources do.
 float surfaceFog(vec3 p) {
   float dist = distance(cameraPosition, p);
-  float x = dist * uFogDensity;
+  float x = dist * uFogDensity * uHazeScale;
   // Lift dark silhouettes in the middle distance only after twilight.
   // Keep nearby shadows and let the original curve take over at the horizon.
   float night = smoothstep(0.16, 0.2079, -uSunDir.y);
@@ -153,7 +154,7 @@ float surfaceFog(vec3 p) {
 }
 float lightFog(vec3 p) {
   float dist = distance(cameraPosition, p);
-  float x = dist * uFogDensity * 0.55;
+  float x = dist * uFogDensity * uHazeScale * 0.55;
   return exp(-x * x) * exp(-0.5 * layerDepth(p, dist));
 }
 vec3 hazeColor(vec3 worldPos) {

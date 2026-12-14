@@ -67,12 +67,14 @@ test('tier settings carry the agreed sizes', () => {
     lampSize: 2048,
     lampSpan: 4096,
     openSize: 4096,
+    hazeScale: 1,
   });
   assert.deepEqual(tierSettings('low'), {
     detailFar: 1200,
     lampSize: 1024,
     lampSpan: 3072,
     openSize: 2048,
+    hazeScale: 3.8,
   });
 });
 
