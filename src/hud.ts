@@ -93,6 +93,43 @@ const LOADING_STAGES: [from: number, key: string][] = [
   [5, 'city'],
   [95, 'settle'],
 ];
+/** Tower-style callout shown above each loading stage, by stage key; `done` is the lift-off. */
+const CALLOUTS: Record<string, string> = {
+  ground: 'TAXI',
+  city: 'TAKEOFF ROLL',
+  settle: 'V1 · ROTATE',
+  done: 'POSITIVE CLIMB',
+};
+/** One runway light and the gap after it, in px; the light row scrolls by this much per cycle. */
+const RUNWAY_LIGHT_PERIOD = 18;
+/** Time for one light period to pass at playback rate 1. */
+const RUNWAY_ROLL_MS = 420;
+/** Runway light playback rate at the start of loading, at 100%, and during lift-off. */
+const ROLL_RATE_START = 0.2;
+const ROLL_RATE_FULL = 3;
+const ROLL_RATE_LIFTOFF = 5;
+/** Time constant of the roll's approach to its target rate, so a jump in progress is no lurch. */
+const ROLL_EASE_SECONDS = 1.2;
+/** Longest step the easing takes at once, so a stalled frame does not snap to the target. */
+const ROLL_EASE_MAX_STEP = 0.1;
+/** Lift-off length, and how far ahead of and above its parked spot the plane ends, in px. */
+const LIFTOFF_MS = 2000;
+const LIFTOFF_RUN = 190;
+const LIFTOFF_CLIMB = 40;
+/** Fractions of the lift-off where the nose starts up and where the wheels leave the runway. */
+const LIFTOFF_ROTATE = 0.12;
+const LIFTOFF_UNSTICK = 0.34;
+/** Pitch held on the runway after rotation, and the extra taken on in the climb, in degrees. */
+const LIFTOFF_PITCH_ROTATE = 11;
+const LIFTOFF_PITCH_CLIMB = 6;
+const LIFTOFF_STEPS = 32;
+/** Side view of an airliner facing right, on a 24×10 box with the wheels on the bottom edge. */
+const PLANE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 10" aria-hidden="true" focusable="false">
+<path d="M3.2 5.2H19.4C21.5 5.2 23.4 5.8 23.4 6.3C23.4 6.8 21.5 7.4 19.4 7.4H3.4L1 1.4H2.9L6.4 5.2Z"/>
+<path d="M9.6 6.9H13.8L10.9 9.1H9.3Z"/>
+<rect x="17.2" y="7.4" width="0.7" height="2.6"/>
+<rect x="11" y="7.4" width="0.7" height="2.6"/>
+</svg>`;
 const COPYRIGHT = '© 2026 libraz';
 /** Logo: the favicon's crescent moon and Tokyo Tower, without its tile. */
 const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 14 14" aria-hidden="true" focusable="false">
@@ -102,6 +139,37 @@ const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 14 14" 
 const MENU_ID = 'hud-menu';
 /** Inputs a browser accepts as permission to start audio. */
 const MUSIC_GESTURES = ['pointerup', 'keydown'];
+
+function smoothstep(from: number, to: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * The take-off, sampled: steady acceleration away from the parked spot, rotation on the main
+ * gear while still rolling, then a climb that steepens into a constant angle just above the pitch.
+ */
+function liftoffFrames(): Keyframe[] {
+  return Array.from({ length: LIFTOFF_STEPS + 1 }, (_, i) => {
+    const t = i / LIFTOFF_STEPS;
+    const airborne = Math.max(0, (t - LIFTOFF_UNSTICK) / (1 - LIFTOFF_UNSTICK));
+    const x = LIFTOFF_RUN * t * t;
+    const y = -LIFTOFF_CLIMB * airborne * airborne;
+    const pitch =
+      LIFTOFF_PITCH_ROTATE * smoothstep(LIFTOFF_ROTATE, LIFTOFF_UNSTICK, t) +
+      LIFTOFF_PITCH_CLIMB * smoothstep(LIFTOFF_UNSTICK, 1, t);
+    return {
+      offset: t,
+      transform: `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${(-pitch).toFixed(2)}deg)`,
+      opacity: 1 - smoothstep(0.7, 1, t),
+    };
+  });
+}
+
+/** False when the reader has asked for reduced motion. */
+function moving(): boolean {
+  return matchMedia('(prefers-reduced-motion: no-preference)').matches;
+}
 
 function element(tag: string, className: string, text = ''): HTMLElement {
   const node = document.createElement(tag);
@@ -174,6 +242,23 @@ export class Hud {
   private readonly loadingProgress = element('div', 'overlay-progress');
   private readonly loadingFill = element('span', 'overlay-progress-fill');
   private readonly loadingValue = element('span', 'overlay-progress-value', '0%');
+  private readonly loadingCallout = element('span', 'overlay-callout');
+  private readonly runwayLights = element('span', 'overlay-runway-lights');
+  private readonly plane = element('span', 'overlay-plane');
+  /** Scrolls the runway lights; null until loading starts, or under reduced motion. */
+  private runwayRoll: Animation | null = null;
+  private rollRate = ROLL_RATE_START;
+  private rollTarget = ROLL_RATE_START;
+  private rollTime = 0;
+  /** Eases the light scroll toward its target rate once per frame while it runs. */
+  private readonly easeRoll = (now: number): void => {
+    if (!this.runwayRoll) return;
+    const dt = this.rollTime ? Math.min(ROLL_EASE_MAX_STEP, (now - this.rollTime) / 1000) : 0;
+    this.rollTime = now;
+    this.rollRate += (this.rollTarget - this.rollRate) * Math.min(1, dt / ROLL_EASE_SECONDS);
+    this.runwayRoll.updatePlaybackRate(this.rollRate);
+    requestAnimationFrame(this.easeRoll);
+  };
   private readonly overlaySub = element('p', 'overlay-sub');
   private readonly overlayTitle = element('h1', 'overlay-title');
   private readonly overlayLead = element('p', 'overlay-lead');
@@ -254,15 +339,22 @@ export class Hud {
     corner.append(this.musicButton, this.pauseButton, this.menuButton, this.menu);
     this.root.append(this.readout, this.areaBlock, this.hints, corner);
 
+    const runway = element('span', 'overlay-runway');
     const loadingTrack = element('span', 'overlay-progress-track');
+    const trail = element('span', 'overlay-progress-trail');
+    this.plane.append(svg(PLANE_SVG));
     this.loadingProgress.setAttribute('role', 'progressbar');
     this.loadingProgress.setAttribute('aria-valuemin', '0');
     this.loadingProgress.setAttribute('aria-valuemax', '100');
     this.loadingProgress.setAttribute('aria-valuenow', '0');
     this.loadingFill.setAttribute('aria-hidden', 'true');
     this.loadingValue.setAttribute('aria-hidden', 'true');
-    loadingTrack.append(this.loadingFill);
-    this.loadingProgress.append(loadingTrack, this.loadingValue);
+    runway.setAttribute('aria-hidden', 'true');
+    this.loadingCallout.setAttribute('aria-hidden', 'true');
+    trail.append(this.loadingFill);
+    loadingTrack.append(this.runwayLights, trail);
+    runway.append(loadingTrack, this.plane);
+    this.loadingProgress.append(runway, this.loadingValue);
     this.buildOverlay(() => actions.start());
     // The controls behind the opening card take no focus until it has gone.
     this.root.inert = true;
@@ -310,15 +402,17 @@ export class Hud {
       if (this.overlay.dataset.phase !== 'intro') return;
       this.overlay.dataset.phase = 'loading';
       this.startButton.disabled = true;
+      this.startRunwayRoll();
       this.setLoadingProgress(0);
       // Inside the press, so no browser holds the music back for want of a gesture.
       this.playMusic();
-      onStart();
+      // The first frame blocks for a while; it starts only once the loading card has painted.
+      requestAnimationFrame(() => requestAnimationFrame(onStart));
     });
 
     const loading = element('div', 'overlay-loading');
     this.overlayStatus.setAttribute('aria-live', 'polite');
-    loading.append(this.overlayStatus, this.loadingProgress);
+    loading.append(this.loadingCallout, this.overlayStatus, this.loadingProgress);
     const action = element('div', 'overlay-action');
     action.append(this.startButton, loading);
 
@@ -507,16 +601,56 @@ export class Hud {
     this.loadingProgress.setAttribute('aria-valuenow', String(value));
     this.loadingFill.style.transform = `scaleX(${value / 100})`;
     this.loadingValue.textContent = `${value}%`;
+    // The roll gathers speed toward lift-off and never slows.
+    this.rollTarget = Math.max(
+      this.rollTarget,
+      ROLL_RATE_START + (ROLL_RATE_FULL - ROLL_RATE_START) * (value / 100) ** 1.5,
+    );
     const stage = LOADING_STAGES.findLast(([from]) => value >= from)?.[1] ?? '';
     if (stage === this.loadingStage) return;
     this.loadingStage = stage;
     this.overlayStatus.textContent = t(`loading.${stage}`);
+    this.setCallout(stage);
+  }
+
+  /** Streams the runway lights under a parked plane; transform only, so it keeps running through long frames. */
+  private startRunwayRoll(): void {
+    if (!moving()) return;
+    this.runwayRoll = this.runwayLights.animate(
+      [{ transform: 'translateX(0)' }, { transform: `translateX(-${RUNWAY_LIGHT_PERIOD}px)` }],
+      { duration: RUNWAY_ROLL_MS, iterations: Number.POSITIVE_INFINITY },
+    );
+    this.runwayRoll.playbackRate = ROLL_RATE_START;
+    requestAnimationFrame(this.easeRoll);
+  }
+
+  private setCallout(key: string): void {
+    this.loadingCallout.textContent = CALLOUTS[key] ?? '';
+    const rise = moving() ? 'translateY(4px)' : 'none';
+    this.loadingCallout.animate(
+      [
+        { opacity: 0, transform: rise },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
   }
 
   /** Fades the opening card out once the first buildings are on screen. */
   reveal(): void {
     this.setLoadingProgress(100);
     this.overlay.dataset.phase = 'done';
+    this.setCallout('done');
+    this.rollTarget = ROLL_RATE_LIFTOFF;
+    if (moving()) {
+      this.plane.animate(liftoffFrames(), { duration: LIFTOFF_MS, fill: 'forwards' });
+    }
+    // The card is gone once its fade ends; nothing is left to scroll.
+    this.overlay.addEventListener('transitionend', (event) => {
+      if (event.target !== this.overlay) return;
+      this.runwayRoll?.cancel();
+      this.runwayRoll = null;
+    });
     this.overlay.inert = true;
     this.root.inert = false;
     window.setTimeout(() => this.hints.classList.add('is-hidden'), HINT_VISIBLE_MS);

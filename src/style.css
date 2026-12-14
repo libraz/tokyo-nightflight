@@ -517,6 +517,8 @@ canvas:active {
 .overlay[data-phase="done"] {
   opacity: 0;
   visibility: hidden;
+  /* The card holds a moment so the lift-off is seen before it fades. */
+  transition-delay: 0.35s;
 }
 
 /* A frame from the flight, darkened toward the text column and the foot. */
@@ -785,42 +787,91 @@ canvas:active {
     visibility 0s 0.2s;
 }
 
+/* Visible at once, so the fade runs on the compositor while startup holds the main thread. */
 .overlay[data-phase="loading"] .overlay-loading {
   opacity: 1;
   visibility: visible;
-  transition:
-    opacity 0.28s var(--ease-out) 0.12s,
-    visibility 0s 0.12s;
+  transition: opacity 0.28s var(--ease-out) 0.12s;
+}
+
+.overlay-callout {
+  display: block;
+  min-height: 1.4em;
+  margin-bottom: 6px;
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.36em;
+  font-variant-numeric: tabular-nums;
 }
 
 .overlay-progress {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 3em;
-  align-items: center;
+  align-items: end;
   gap: 12px;
-  width: min(320px, 100%);
-  margin-top: 14px;
+  width: min(360px, 100%);
+  margin-top: 10px;
   color: var(--ink-dim);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
-.overlay-progress-track {
+/* Side view of a runway from a chase camera: the plane holds its place and the ground streams past. */
+.overlay-runway {
+  --plane-width: 30px;
+  position: relative;
   display: block;
-  height: 1px;
+  height: 16px;
+}
+
+.overlay-progress-track {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
   overflow: hidden;
-  background: rgb(244 240 232 / 18%);
+  background:
+    linear-gradient(rgb(244 240 232 / 18%), rgb(244 240 232 / 18%)) center / 100% 1px no-repeat;
+}
+
+/* Edge lights stream past; one period (RUNWAY_LIGHT_PERIOD in hud.ts) wider than the track so the scroll shows no seam. */
+.overlay-runway-lights {
+  position: absolute;
+  inset: 0 calc(-1 * 18px) 0 0;
+  background:
+    radial-gradient(circle, rgb(244 240 232 / 0.7) 0 1px, transparent 1.5px) 0 50% / 18px 3px
+    repeat-x;
+}
+
+.overlay-progress-trail {
+  position: absolute;
+  inset: 1px 0;
 }
 
 .overlay-progress-fill {
   display: block;
   width: 100%;
   height: 100%;
-  background: var(--accent);
+  background: linear-gradient(90deg, transparent, var(--accent));
   transform: scaleX(0);
   transform-origin: left center;
-  transition: transform 0.35s ease;
+  transition: transform 0.35s var(--ease-out);
+}
+
+.overlay-plane {
+  position: absolute;
+  left: calc(68% - var(--plane-width));
+  bottom: 0;
+  width: var(--plane-width);
+  /* The main gear, which the nose rotates about on the runway. */
+  transform-origin: 46% 100%;
+}
+
+.overlay-plane svg {
+  display: block;
+  width: 100%;
+  fill: var(--ink);
+  filter: drop-shadow(0 0 6px rgb(5 6 10 / 0.8));
 }
 
 @keyframes tower {
