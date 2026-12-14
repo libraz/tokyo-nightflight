@@ -1,4 +1,4 @@
-Third-party notices
+﻿Third-party notices
 ===================
 
 The deployed site bundles or loads the following third-party software and data.
