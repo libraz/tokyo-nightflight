@@ -19,7 +19,7 @@ Tokyo Night Flight flies a camera over central Tokyo at night, in your browser. 
 - On 12 commuter rail sections, trains wear line-specific stripes and pause at mapped stops for about 15 seconds.
 - On eight mapped sections of the Tokaido and Tohoku Shinkansen, streamlined trains run at different speeds. At Tokyo and Shinagawa, they stop for about 20 seconds where the full train fits on the mapped track. Speeds, stop times and train lengths are illustrative.
 - The bay and rivers reflect the scene, and waves stretch each light into a vertical streak.
-- An open steel-frame Tokyo Tower, Tokyo Skytree's lighting themes, and Rainbow Bridge.
+- An open steel-frame Tokyo Tower, Tokyo Skytree's lighting themes, and Rainbow Bridge in seasonal white floodlights with a short rainbow show.
 - Tokyo Skytree follows a three-minute animation based on the [official lighting designs](https://www.tokyo-skytree.jp/about/design/lighting/). The demo rotates full themes daily in Japan time, including overnight, and approximates the sunset show by month. Use `?skytree=auto` to follow the quieter birthstone display from midnight to 06:00 JST. Special events are omitted.
   Append `?at=0.605&paused&skytree=iki` to the page URL to hold the camera while the lights move. Replace `iki` with `miyabi`, `nobori`, `opening` or `late` to preview the other shows.
 - Ordinary building facades range from white and beige to brown, dark and metal panel. They weather toward the ground and darken at their foot and along narrow streets.
@@ -59,7 +59,7 @@ yarn capture --matrix quick --label <name>  # screenshots and frame times in hea
 
 The page does not load buildings from PLATEAU directly. `yarn tiles` downloads the tilesets once, repacks them into what the page needs (geometry re-encoded with shared vertices, textures scaled down to the size they are drawn at, attributes the page never reads dropped), gzips them, and uploads the result with rclone; `src/datasets.ts` points at that copy. Run it only to host a copy of your own, and see the header of `scripts/mirror-tiles.ts` for the steps.
 
-The page opens on a start screen with a short description and a few notes; nothing heavy loads until you press Take off.
+The page opens on a start screen with a short description and a few notes, which differ between phones and computers; nothing heavy loads until you press Take off. The card then becomes a take-off themed loading screen and cuts to the flight once the city is ready.
 
 | Input                | Action                     |
 | -------------------- | -------------------------- |
@@ -71,7 +71,11 @@ The page opens on a start screen with a short description and a few notes; nothi
 | H                    | Hide or show the text      |
 | W                    | Toggle wireframe rendering |
 
-On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels and keeps a smaller tile cache. The menu also has buttons for speed and a wireframe switch.
+Altitude and ground speed show in the upper left, and the name of the district ahead appears in the lower left.
+
+The menu shows the current speed in km/h, with − and + buttons and a slider. The day view and the wireframe view have their own switches there.
+
+On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels, loads coarser building detail into a smaller tile cache, and caps the speed at about 580 km/h so loading keeps up. Add `?quality=low` or `?quality=high` to the URL to override the rendering tier the device picks.
 
 Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the Take off press and is on by default. The track was generated with Suno and normalized to −23 LUFS with libsonare.
 
@@ -83,9 +87,9 @@ The menu button in the corner lists these controls and the data credits, and swi
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Buildings, bridges        | [PLATEAU](https://www.mlit.go.jp/plateau/), Ministry of Land, Infrastructure, Transport and Tourism                                                                                     | PLATEAU site policy (CC BY 4.0 compatible). Modified: repacked for delivery, re-shaded here. Served from a mirror. |
 | Roads, rail, water, parks | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [OpenFreeMap](https://openfreemap.org) tiles in the © [OpenMapTiles](https://www.openmaptiles.org/) schema | ODbL 1.0. Stored in `public/data/`.                                                                                |
-| Shinkansen track matches  | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [BBBike’s Tokyo extract](https://download.bbbike.org/osm/bbbike/Tokyo/)                                    | ODbL 1.0. Track table in `src/shinkansen.ts`.                                                                      |
+| Railway track and stops   | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [BBBike’s Tokyo extract](https://download.bbbike.org/osm/bbbike/Tokyo/)                                    | ODbL 1.0. Track tables in `src/shinkansen.ts` and `src/ground/local-runs.ts`.                                      |
 | Park shading              | Processed [GSI elevation tiles](https://maps.gsi.go.jp/development/ichiran.html#dem), Geospatial Information Authority of Japan                                                         | Stored in `public/data/park-relief.json`.                                                                          |
-| Aerial photographs        | [GSI Tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan                                                                                 | GSI terms, attribution required. Loaded at run time.                                                               |
+| Aerial photographs        | [GSI Tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan                                                                                 | GSI terms, attribution required. Loaded at run time; also the reference for the National Diet grounds.             |
 
 Bundled software is listed in [`public/THIRD-PARTY-NOTICES.txt`](public/THIRD-PARTY-NOTICES.txt).
 
