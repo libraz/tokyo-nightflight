@@ -19,23 +19,23 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "3d-tiles-renderer": "^0.5.4",
-    "i18next": "^27.2.11",
+    "3d-tiles-renderer": "^0.5.5",
+    "i18next": "^27.2.13",
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@mapbox/vector-tile": "^3.0.0",
     "@types/draco3d": "^1.4.10",
     "@types/earcut": "^3.2.4",
     "@types/node": "^24.0.0",
     "@types/three": "^0.187.0",
     "draco3d": "^1.5.9",
-    "earcut": "^3.2.4",
+    "earcut": "^3.2.5",
     "pbf": "^5.2.1",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   },
   "engines": {
     "npm": "please-use-yarn"
