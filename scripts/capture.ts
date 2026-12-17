@@ -29,6 +29,7 @@ import {
   EXIT_OK,
   EXIT_SOFTWARE_RENDERER,
   FRAMES_PER_SHOT,
+  type FrameSamples,
   hasNetworkFailure,
   isSoftwareRenderer,
   type Load,
@@ -304,11 +305,11 @@ class Page {
     writeFileSync(file, Buffer.from(data, 'base64'));
   }
 
-  /** Waits for `frames` new measured frames and returns their costs. */
-  async measureFrames(frames: number): Promise<number[]> {
+  /** Waits for `frames` new measured frames and returns their samples. */
+  async measureFrames(frames: number): Promise<FrameSamples> {
     const start = await this.probe<number>('frameCount');
     await this.waitFor(`window.__nightflightProbe.frameCount >= ${start + frames}`);
-    return this.probe<number[]>(`frameCosts(${frames})`);
+    return this.probe<FrameSamples>(`frameSamples(${frames})`);
   }
 }
 
@@ -362,10 +363,18 @@ async function captureLoad(cdp: Cdp, load: Load, directory: string): Promise<Loa
     shots: [],
     errors: page.errors,
   };
-  const shoot = async (kind: ShotKind, costs: number[]): Promise<ShotResult> => {
+  const shoot = async (kind: ShotKind, samples: FrameSamples): Promise<ShotResult> => {
     const image = `${load.id}-${kind}.png`;
     await page.screenshot(join(directory, image));
-    return { kind, frames: costs.length, meanCost: trimmedMean(costs), image };
+    return {
+      kind,
+      frames: samples.costs.length,
+      meanCost: trimmedMean(samples.costs),
+      meanSubmit: trimmedMean(samples.submits),
+      meanCalls: trimmedMean(samples.calls),
+      meanTriangles: trimmedMean(samples.triangles),
+      image,
+    };
   };
   try {
     await page.send('Page.navigate', { url });
@@ -392,6 +401,7 @@ async function captureLoad(cdp: Cdp, load: Load, directory: string): Promise<Loa
     await page.probe('compileAll()', true);
     await page.probe('setPaused(true)');
     result.shots.push(await shoot('static', await page.measureFrames(FRAMES_PER_SHOT)));
+    result.drawBreakdown = await page.probe('drawBreakdown()', true);
 
     await page.probe('setWireframe(true)');
     await page.waitFor('window.__nightflightProbe.wireframeIdle');
@@ -403,7 +413,9 @@ async function captureLoad(cdp: Cdp, load: Load, directory: string): Promise<Loa
       await page.probe('setPaused(false)');
       await delay(MOVING_MS);
       const frames = (await page.probe<number>('frameCount')) - start;
-      result.shots.push(await shoot('moving', await page.probe<number[]>(`frameCosts(${frames})`)));
+      result.shots.push(
+        await shoot('moving', await page.probe<FrameSamples>(`frameSamples(${frames})`)),
+      );
       await page.probe('setPaused(true)');
     }
 
@@ -445,7 +457,11 @@ async function capture(args: Args): Promise<number> {
       if (!summary.renderer && info?.renderer) summary.renderer = info.renderer;
       for (const error of result.errors) console.log(`  ${error}`);
       for (const shot of result.shots) {
-        console.log(`  ${shot.kind}: ${shot.meanCost.toFixed(2)} ms over ${shot.frames} frames`);
+        console.log(
+          `  ${shot.kind}: ${shot.meanCost.toFixed(2)} ms (submit ${shot.meanSubmit?.toFixed(2)} ms, ` +
+            `${Math.round(shot.meanCalls ?? 0)} calls, ${Math.round(shot.meanTriangles ?? 0)} tris) ` +
+            `over ${shot.frames} frames`,
+        );
       }
       writeFileSync(join(directory, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
     }

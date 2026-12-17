@@ -59,11 +59,26 @@ export function shotMatrix(name: MatrixName, only?: readonly string[]): Load[] {
   return loads;
 }
 
+/** Per-frame measurements from the page probe, parallel arrays oldest first. */
+export interface FrameSamples {
+  /** Milliseconds from frame start until the GPU finished it. */
+  costs: number[];
+  /** Milliseconds from frame start until every command was submitted. */
+  submits: number[];
+  /** Draw calls across every pass of the frame. */
+  calls: number[];
+  triangles: number[];
+}
+
 export interface ShotResult {
   kind: ShotKind;
   frames: number;
   /** 5% trimmed mean of the measured frame costs, in milliseconds. */
   meanCost: number;
+  /** 5% trimmed means of the submission time, draw calls and triangles; absent in older captures. */
+  meanSubmit?: number;
+  meanCalls?: number;
+  meanTriangles?: number;
   image: string;
 }
 
@@ -74,6 +89,8 @@ export interface LoadResult {
   info: unknown;
   photoShare: number | null;
   lampMap: unknown;
+  /** Draw calls of one held night or day frame by render target, scene branch and object. */
+  drawBreakdown?: unknown;
   /** `os.loadavg()` when the load finished. */
   loadAverage: number[];
   shots: ShotResult[];

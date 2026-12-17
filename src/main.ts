@@ -302,9 +302,61 @@ let startupPercent = 0;
 
 type RevealCause = 'stable' | 'stalled' | 'limit';
 
+/** Draw calls and triangles issued under one breakdown key. */
+interface DrawTally {
+  key: string;
+  calls: number;
+  triangles: number;
+}
+
+/** Per-frame measurements, parallel arrays oldest first. */
+interface FrameSamples {
+  costs: number[];
+  submits: number[];
+  calls: number[];
+  triangles: number[];
+}
+
 /** Measurement hooks for `scripts/capture.ts`; installed only with `?probe`. */
 function createProbe() {
   const costs: number[] = [];
+  const submits: number[] = [];
+  const calls: number[] = [];
+  const triangles: number[] = [];
+  // Count every render() of a frame (sky, mirror, scene, post), not just the last.
+  renderer.info.autoReset = false;
+  /** Draw calls of the frame being broken down, by render target, scene branch and object. */
+  let tally: Map<string, DrawTally> | null = null;
+  let tallyDone: ((rows: DrawTally[]) => void) | null = null;
+  const drawDirect = renderer.renderBufferDirect.bind(renderer);
+  renderer.renderBufferDirect = (cam, sceneArg, geometry, material, object, group) => {
+    if (tally) {
+      const key = drawKey(object);
+      const row = tally.get(key) ?? { key, calls: 0, triangles: 0 };
+      row.calls++;
+      const index = geometry.index ?? geometry.getAttribute('position');
+      const count = group ? group.count : Math.min(index?.count ?? 0, geometry.drawRange.count);
+      const instances = (object as THREE.InstancedMesh).count ?? 1;
+      if ((object as THREE.Mesh).isMesh) row.triangles += Math.floor(count / 3) * instances;
+      tally.set(key, row);
+    }
+    drawDirect(cam, sceneArg, geometry, material, object, group);
+  };
+  const drawKey = (object: THREE.Object3D): string => {
+    const target = renderer.getRenderTarget();
+    const pass = target ? `${target.width}x${target.height}` : 'screen';
+    let root = object;
+    let named: THREE.Object3D | null = object.name ? object : null;
+    while (root.parent && root.parent !== scene) {
+      root = root.parent;
+      if (!named && root.name) named = root;
+    }
+    const branch =
+      root === city.group ? 'city' : root.name || `${root.type}#${scene.children.indexOf(root)}`;
+    const material = (object as THREE.Mesh).material as THREE.Material | undefined;
+    const label = named?.name || `${object.type}/${material?.type ?? '-'}`;
+    return `${pass} | ${branch} | ${label}`;
+  };
   const pixel = new Uint8Array(4);
   let frameCount = 0;
   let revealedBy: RevealCause | null = null;
@@ -335,9 +387,17 @@ function createProbe() {
       wireframe = on;
       hud.setWireframe(on);
     },
-    /** The last `n` frame costs in milliseconds, oldest first. */
-    frameCosts(n: number): number[] {
-      return costs.slice(-n);
+    /**
+     * The last `n` frames, oldest first: cost to GPU completion and to the end of command
+     * submission, in milliseconds, with draw calls and triangles across every pass.
+     */
+    frameSamples(n: number): FrameSamples {
+      return {
+        costs: costs.slice(-n),
+        submits: submits.slice(-n),
+        calls: calls.slice(-n),
+        triangles: triangles.slice(-n),
+      };
     },
     info() {
       const gl = renderer.getContext();
@@ -390,6 +450,13 @@ function createProbe() {
         target.dispose();
       }
     },
+    /** Draw calls of the next measured frame, grouped and sorted by count. */
+    drawBreakdown(): Promise<DrawTally[]> {
+      tally = new Map();
+      return new Promise((resolve) => {
+        tallyDone = resolve;
+      });
+    },
     lampMap(): LampMapStats | null {
       return ground ? ground.lampMap.stats(renderer) : null;
     },
@@ -400,13 +467,28 @@ function createProbe() {
     revealed(cause: RevealCause): void {
       revealedBy = cause;
     },
+    /** Starts a measured frame; returns its start time. */
+    begin(): number {
+      renderer.info.reset();
+      return performance.now();
+    },
     /** Records the cost of a frame begun at `start`, waiting for the GPU to finish it. */
     measure(start: number): void {
       const gl = renderer.getContext();
+      submits.push(performance.now() - start);
+      calls.push(renderer.info.render.calls);
+      triangles.push(renderer.info.render.triangles);
       renderer.setRenderTarget(null);
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
       costs.push(performance.now() - start);
-      if (costs.length > PROBE_HISTORY) costs.splice(0, costs.length - PROBE_HISTORY);
+      if (tally && tallyDone) {
+        tallyDone([...tally.values()].sort((a, b) => b.calls - a.calls));
+        tally = null;
+        tallyDone = null;
+      }
+      for (const history of [costs, submits, calls, triangles]) {
+        if (history.length > PROBE_HISTORY) history.splice(0, history.length - PROBE_HISTORY);
+      }
       frameCount++;
       quietFrames = city.visibilityVersion === visibility ? quietFrames + 1 : 0;
       visibility = city.visibilityVersion;
@@ -546,7 +628,7 @@ function frame(): void {
     }
     post.render(elapsed, environment.exposure, environment.bloom, uniforms.uNightSky.value);
   };
-  const costStart = probe ? performance.now() : 0;
+  const costStart = probe ? probe.begin() : 0;
   ground?.lampMap.update(renderer, camera, dt);
   if (wireframe) wireframeView.render(wireframeRoots, camera, renderFrame);
   else renderFrame();
