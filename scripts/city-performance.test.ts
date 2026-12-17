@@ -432,3 +432,103 @@ test('mesh bounds follow shared building heights and retain bridge elevations', 
   assert.ok(!upper.intersectsFrustum(view(20, 100)));
   assert.ok(!lower.intersectsFrustum(view(20, 0)));
 });
+
+test('a tile draws its same-material meshes as one mesh in the same world positions', (t) => {
+  const sources: TilesRenderer[] = [];
+  t.mock.method(TilesRenderer.prototype, 'update', function (this: TilesRenderer) {
+    if (!sources.includes(this)) sources.push(this);
+  });
+  const context = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  Object.defineProperty(globalThis, 'document', {
+    value: { createElement: () => ({ getContext: () => context }) },
+    configurable: true,
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  const city = new City(new THREE.PerspectiveCamera(), createUniforms(), true);
+  city.update(null);
+  const [source] = sources;
+
+  function box(): THREE.BufferGeometry {
+    // glTF primitives carry no draw groups.
+    const geometry = new THREE.BoxGeometry(2, 2, 2);
+    geometry.clearGroups();
+    const count = geometry.attributes.position.count;
+    geometry.setAttribute('_batchid', new THREE.Uint16BufferAttribute(new Array(count).fill(0), 1));
+    return geometry;
+  }
+  function load(map: THREE.Texture | null) {
+    const scene = new THREE.Group();
+    // Place the tile at the city origin, as real tiles sit within a few kilometres of it.
+    source.group.updateMatrix();
+    scene.applyMatrix4(source.group.matrix.clone().invert());
+    Object.assign(scene, {
+      batchTable: { count: 1, getData: (key: string) => (key === 'gml_id' ? ['ordinary'] : null) },
+    });
+    const shared = box();
+    const placements = [
+      [box(), new THREE.Vector3(10, 0, 0)],
+      [shared, new THREE.Vector3(0, 0, 30)],
+      [shared, new THREE.Vector3(-50, 0, 0)],
+    ] as const;
+    const originals: THREE.BufferGeometry[] = [];
+    for (const [geometry, offset] of placements) {
+      const node = new THREE.Group();
+      node.position.copy(offset);
+      node.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map })));
+      scene.add(node);
+      originals.push(geometry);
+    }
+    const tile = { engineData: {} } as unknown as Tile;
+    source.dispatchEvent({ type: 'load-model', scene, tile, url: 'local' });
+    source.group.add(scene);
+    const meshes: THREE.Mesh[] = [];
+    scene.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
+    });
+    return { scene, tile, meshes, originals };
+  }
+  function worldBox(meshes: THREE.Mesh[]): THREE.Box3 {
+    const bounds = new THREE.Box3();
+    for (const mesh of meshes) {
+      // The tileset group does not push its matrix down to tiles on its own.
+      mesh.updateWorldMatrix(true, false);
+      bounds.expandByObject(mesh);
+    }
+    return bounds;
+  }
+
+  // Photo materials are per mesh, so a photo tile keeps its meshes and sets the expected extent.
+  const photo = load(new THREE.Texture());
+  assert.equal(photo.meshes.length, 3);
+  const expected = worldBox(photo.meshes);
+
+  const plain = load(null);
+  assert.equal(plain.meshes.length, 1);
+  const [merged] = plain.meshes;
+  assert.equal(merged.geometry.getAttribute('position').count, 3 * 24);
+  const actual = worldBox(plain.meshes);
+  for (const [a, b] of [
+    [actual.min, expected.min],
+    [actual.max, expected.max],
+  ]) {
+    assert.ok(a.distanceTo(b) < 1e-3, `${a.toArray()} vs ${b.toArray()}`);
+  }
+  // The loader still holds the originals; they keep no arrays alive.
+  for (const geometry of plain.originals) {
+    assert.deepEqual(Object.keys(geometry.attributes), []);
+    assert.equal(geometry.index, null);
+  }
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(
+    new THREE.Matrix4().makeOrthographic(-1e5, 1e5, 1e5, -1e5, -1e5, 1e5),
+  );
+  assert.ok(merged.intersectsFrustum?.(frustum));
+
+  let released = false;
+  merged.geometry.addEventListener('dispose', () => {
+    released = true;
+  });
+  source.dispatchEvent({ type: 'dispose-model', scene: plain.scene, tile: plain.tile });
+  assert.ok(released);
+});

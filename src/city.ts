@@ -11,6 +11,7 @@ import { TilesRenderer, WGS84_ELLIPSOID } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin, UpdateOnChangePlugin } from '3d-tiles-renderer/plugins';
 import * as THREE from 'three';
 import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildAkibaArcade } from './akiba-arcade.ts';
 import { buildAkibaElectronics } from './akiba-electronics.ts';
 import { ARCADE_HOST_ID, ELECTRONICS_HOST_ID } from './akiba-fronts.ts';
@@ -289,6 +290,36 @@ const MAX_ATLAS_SIDE = 512;
 const ATLAS_ANISOTROPY = 8;
 
 /** Drop unused attributes and compact static normals and small tile indices. */
+/**
+ * Whether `mergeGeometries` accepts these geometries as they are: the same attributes in
+ * the same layout, all indexed or none, and positions in floats that can take city metres.
+ */
+export function canMergeGeometries(geometries: readonly THREE.BufferGeometry[]): boolean {
+  const [first] = geometries;
+  if (!first) return false;
+  const names = Object.keys(first.attributes).sort().join();
+  const indexed = first.index !== null;
+  for (const geometry of geometries) {
+    if (Object.keys(geometry.attributes).sort().join() !== names) return false;
+    if ((geometry.index !== null) !== indexed || geometry.groups.length > 0) return false;
+    if (Object.keys(geometry.morphAttributes).length > 0) return false;
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      const reference = first.attributes[name];
+      if (
+        !(attribute instanceof THREE.BufferAttribute) ||
+        !(reference instanceof THREE.BufferAttribute) ||
+        attribute.array.constructor !== reference.array.constructor ||
+        attribute.itemSize !== reference.itemSize ||
+        attribute.normalized !== reference.normalized
+      ) {
+        return false;
+      }
+    }
+    if (!(geometry.getAttribute('position').array instanceof Float32Array)) return false;
+  }
+  return true;
+}
+
 export function optimizeBuildingGeometry(geometry: THREE.BufferGeometry, hasPhotos: boolean): void {
   const index = geometry.getIndex();
   const position = geometry.getAttribute('position');
@@ -1019,12 +1050,54 @@ export class City {
           ? this.ordinaryBuildingMaterial
           : this.buildingMaterial;
     }
+    this.mergeMeshes(meshes, attach);
 
     // Nothing reads the attribute tables once the tile is decorated.
     const tables = scene as { batchTable?: unknown; featureTable?: unknown };
     tables.batchTable = undefined;
     tables.featureTable = undefined;
     scene.userData.structuralMetadata = undefined;
+  }
+
+  /**
+   * Joins a tile's meshes that share a material into one mesh in city space, so each
+   * tile costs one draw per material rather than one per glTF primitive.
+   */
+  private mergeMeshes(meshes: MeshFeatureData[], attach: (object: THREE.Mesh) => void): void {
+    const byMaterial = new Map<THREE.Material, MeshFeatureData[]>();
+    for (const data of meshes) {
+      const material = data.mesh.material as THREE.Material;
+      const group = byMaterial.get(material);
+      if (group) group.push(data);
+      else byMaterial.set(material, [data]);
+    }
+    for (const [material, group] of byMaterial) {
+      if (group.length < 2 || !canMergeGeometries(group.map(({ mesh }) => mesh.geometry))) continue;
+      // A geometry shared by two meshes is copied before either placement is baked into it.
+      const seen = new Set<THREE.BufferGeometry>();
+      const parts = group.map(({ mesh }) => {
+        const geometry = seen.has(mesh.geometry) ? mesh.geometry.clone() : mesh.geometry;
+        seen.add(mesh.geometry);
+        return geometry;
+      });
+      for (let i = 0; i < parts.length; i++) parts[i].applyMatrix4(group[i].meshLocal);
+      const merged = mergeGeometries(parts);
+      if (!merged) continue;
+      const bounds = new THREE.Box3();
+      for (const data of group) {
+        bounds.union(data.bounds);
+        data.mesh.removeFromParent();
+      }
+      // The loader still tracks the originals for disposal; let their arrays go now.
+      for (const geometry of new Set([...parts, ...group.map(({ mesh }) => mesh.geometry)])) {
+        for (const name of Object.keys(geometry.attributes)) geometry.deleteAttribute(name);
+        geometry.setIndex(null);
+      }
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.frustumCulled = true;
+      mesh.intersectsFrustum = (frustum) => frustum.intersectsBox(bounds);
+      attach(mesh);
+    }
   }
 
   /**
