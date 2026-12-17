@@ -174,6 +174,8 @@ const UNKNOWN_TOWER_HEIGHT = 45;
  * keeps nearly every building in the leaf tiles, so a coarser target leaves them unloaded.
  */
 const ERROR_TARGET = 20;
+/** Tile cache label for the bytes decoration adds to, or removes from, a loaded tile. */
+export const DECORATION_LABEL = 'decoration';
 const LOD_REFERENCE_HEIGHT = 900;
 /** Tilesets are re-evaluated in rotation, this many frames per full round. */
 const UPDATE_GROUPS = 3;
@@ -528,8 +530,6 @@ export class City {
   }));
   private tick = 0;
   private visibilityRevision = 0;
-  /** Bytes each loaded tile gained or lost in decoration, keyed by tile. */
-  private readonly decorationBytes = new WeakMap<object, number>();
 
   /**
    * `photos` selects photo textures where a ward has them; without, every ward is procedural.
@@ -650,20 +650,20 @@ export class City {
     );
     tiles.errorTarget = ERROR_TARGET;
     tiles.setCamera(this.camera);
-    // The cache measured the tile before decoration; this plugin reports the difference.
-    tiles.registerPlugin({
-      name: 'DECORATION_BYTES',
-      calculateBytesUsed: (tile: object) => this.decorationBytes.get(tile) ?? 0,
-    });
     tiles.addEventListener('load-model', (event) => {
       const before = geometryBytes(event.scene);
       this.onLoadModel(event.scene, bridge);
       // The parse result holds the tile file and every parsed property, uncounted by the cache.
       (event.tile as unknown as LoadedTile).engineData.metadata = null;
-      this.decorationBytes.set(event.tile, geometryBytes(event.scene) - before);
-      // Public in the loader but missing from its type declarations.
-      (tiles as unknown as { recalculateBytesUsed(tile: object): void }).recalculateBytesUsed(
+      // The tracker measured the tile before decoration. Charge the difference to the tile,
+      // which releases it on unload along with the tile's own resources.
+      tiles.resourceTracker.track(
         event.tile,
+        {},
+        {
+          label: DECORATION_LABEL,
+          bytes: geometryBytes(event.scene) - before,
+        },
       );
       releaseAfterUpload(event.scene);
     });

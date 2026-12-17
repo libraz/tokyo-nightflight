@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Tile, TilesRenderer } from '3d-tiles-renderer';
 import * as THREE from 'three';
-import { City, optimizeBuildingGeometry } from '../src/city.ts';
+import { City, DECORATION_LABEL, optimizeBuildingGeometry } from '../src/city.ts';
 import { createUniforms } from '../src/environment.ts';
 
 interface UpdateOnChangeHooks {
@@ -481,13 +481,32 @@ test('a tile draws its same-material meshes as one mesh in the same world positi
       originals.push(geometry);
     }
     const tile = { engineData: {} } as unknown as Tile;
+    const before = arrayBytes(scene);
     source.dispatchEvent({ type: 'load-model', scene, tile, url: 'local' });
+    // The tile cache counts what decoration added or removed against the tile.
+    assert.notEqual(arrayBytes(scene), before);
+    assert.equal(
+      source.resourceTracker.getBytes(tile, DECORATION_LABEL),
+      arrayBytes(scene) - before,
+    );
     source.group.add(scene);
     const meshes: THREE.Mesh[] = [];
     scene.traverse((object) => {
       if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
     });
     return { scene, tile, meshes, originals };
+  }
+  function arrayBytes(root: THREE.Object3D): number {
+    const arrays = new Set<ArrayBufferView>();
+    root.traverse((object) => {
+      const geometry = (object as THREE.Mesh).geometry;
+      if (!geometry) return;
+      if (geometry.index) arrays.add(geometry.index.array);
+      for (const attribute of Object.values(geometry.attributes)) {
+        arrays.add((attribute as THREE.BufferAttribute).array);
+      }
+    });
+    return [...arrays].reduce((sum, array) => sum + array.byteLength, 0);
   }
   function worldBox(meshes: THREE.Mesh[]): THREE.Box3 {
     const bounds = new THREE.Box3();
@@ -531,4 +550,6 @@ test('a tile draws its same-material meshes as one mesh in the same world positi
   });
   source.dispatchEvent({ type: 'dispose-model', scene: plain.scene, tile: plain.tile });
   assert.ok(released);
+  source.resourceTracker.releaseAll(plain.tile);
+  assert.equal(source.resourceTracker.getBytes(plain.tile), 0);
 });
