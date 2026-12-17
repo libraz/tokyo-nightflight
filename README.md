@@ -70,12 +70,15 @@ The page opens on a start screen with a short description and a few notes, which
 | T                    | Switch day and night       |
 | H                    | Hide or show the text      |
 | W                    | Toggle wireframe rendering |
+| P                    | Toggle photo textures      |
 
 Altitude and ground speed show in the upper left, and the name of the district ahead appears in the lower left.
 
-The menu has Flight, Controls and About tabs; phones and tablets skip Controls. Flight shows the current speed in km/h, with − and + buttons and a slider, and has switches for the day view and the wireframe view.
+The menu has Flight, Controls and About tabs; phones and tablets skip Controls. Flight shows the current speed in km/h, with − and + buttons and a slider, and has switches for the day view, the wireframe view and photo textures.
 
-On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels, keeps a smaller tile cache, and caps the speed at about 360 km/h so loading keeps up. Wards with photo textures are drawn with procedural facades there instead, leaving the cache to the buildings; `?photos=on` or `?photos=off` picks either on any device. Add `?quality=low` or `?quality=high` to the URL to override the rendering tier the device picks.
+On phones and tablets the view stays facing along the route, so the buildings ahead can load before they come into view, and the page renders fewer pixels, keeps a smaller tile cache, and caps the speed at about 360 km/h so loading keeps up. Add `?quality=low` or `?quality=high` to the URL to override the rendering tier the device picks.
+
+Wards with photo textures are drawn with procedural facades by default, leaving the tile cache to the buildings. The photo textures switch in the menu turns them on, as does `?photos=on` in the URL.
 
 Use the BGM button in the lower right to play or pause “Midnight Metropolis” on a loop. Music starts with the Take off press and is on by default. The track was generated with Suno and normalized to −23 LUFS with libsonare.
 

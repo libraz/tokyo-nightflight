@@ -2,8 +2,8 @@
  * @file Entry point: renderer, scene assembly, input and the frame loop.
  *
  * `?at=<0..1>` starts the flight part-way round the route, `?paused` holds it there,
- * `?time=day` starts in daylight and `?photos=on|off` overrides whether wards with photo
- * textures use them (off by default on handhelds).
+ * `?time=day` starts in daylight and `?photos=on` starts with photo textures on in the
+ * wards that have them (off by default; the menu switches them).
  * `?probe` holds the resolution scale at 1 and exposes `window.__nightflightProbe` for
  * `scripts/capture.ts`; `?quality=low|high` overrides the device's rendering tier.
  */
@@ -80,12 +80,11 @@ const probing = probeRequested(window.location.search);
 const uniforms = createUniforms();
 const environment = new Environment(uniforms, params.get('time') === 'day');
 const sky = new Sky(uniforms);
-// Photo atlases filled half the handheld tile cache and crowded out building geometry.
-const photos = params.get('photos') ?? (touchFirst ? 'off' : 'on');
+let photos = params.get('photos') === 'on';
 const city = new City(
   camera,
   uniforms,
-  photos !== 'off',
+  photos,
   touchFirst ? HANDHELD_TILE_BUDGET : DESKTOP_TILE_BUDGET,
 );
 const landmarks = [
@@ -177,6 +176,11 @@ function toggleWireframe(): void {
   wireframe = !wireframe;
   hud.setWireframe(wireframe);
 }
+function setPhotos(enabled: boolean): void {
+  photos = enabled;
+  city.setPhotos(enabled);
+  hud.setPhotos(enabled);
+}
 const hud = new Hud(app, {
   start,
   setDaytime,
@@ -184,10 +188,12 @@ const hud = new Hud(app, {
   setWireframe: (enabled) => {
     wireframe = enabled;
   },
+  setPhotos,
   adjustSpeed: (factor) => flight.adjustSpeed(factor),
 });
 hud.setDay(environment.isDay);
 hud.setPaused(flight.paused);
+hud.setPhotos(photos);
 
 /** Share of the budgeted resolution in use; lowered when frames run slow. */
 let scale = 1;
@@ -265,6 +271,15 @@ window.addEventListener('keydown', (event) => {
     !event.shiftKey
   ) {
     toggleWireframe();
+  } else if (
+    event.code === 'KeyP' &&
+    !event.repeat &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    setPhotos(!photos);
   }
 });
 

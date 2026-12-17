@@ -465,6 +465,10 @@ export class City {
   readonly group = new THREE.Group();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly tilesets: TilesRenderer[] = [];
+  /** Where each of `TEXTURED_TILESETS` sits in `tilesets`. */
+  private readonly texturedIndices: number[] = [];
+  private photos: boolean;
+  private readonly draco: DRACOLoader;
   private readonly failedRoots = new Set<TilesRenderer>();
   private readonly frame = new THREE.Matrix4();
   private readonly buildingMaterial: THREE.ShaderMaterial;
@@ -551,57 +555,14 @@ export class City {
     this.frame.multiplyMatrices(enuToLocal, enu.invert());
 
     // Each decoder worker holds its own WASM heap; more than the parses in flight sit idle.
-    const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(budget.parses);
-    const sources = [
-      ...BUILDING_TILESETS.map((url) => ({ url, bridge: false, textured: false })),
-      ...TEXTURED_TILESETS.map((url) => ({ url, bridge: false, textured: photos })),
-      ...BRIDGE_TILESETS.map((url) => ({ url, bridge: true, textured: false })),
-    ];
-    for (const { url, bridge, textured } of sources) {
-      const tiles = new TilesRenderer(url);
-      tiles.registerPlugin(new UpdateOnChangePlugin());
-      tiles.addEventListener('needs-update', () => {
-        this.pendingTraversal.add(tiles);
-      });
-      tiles.registerPlugin(
-        new GLTFExtensionsPlugin({
-          dracoLoader: draco,
-          plugins: [() => (textured ? shrinkAtlases : skipMaterials)],
-        }),
-      );
-      tiles.errorTarget = ERROR_TARGET;
-      tiles.setCamera(camera);
-      // The cache measured the tile before decoration; this plugin reports the difference.
-      tiles.registerPlugin({
-        name: 'DECORATION_BYTES',
-        calculateBytesUsed: (tile: object) => this.decorationBytes.get(tile) ?? 0,
-      });
-      tiles.addEventListener('load-model', (event) => {
-        const before = geometryBytes(event.scene);
-        this.onLoadModel(event.scene, bridge);
-        // The parse result holds the tile file and every parsed property, uncounted by the cache.
-        (event.tile as unknown as LoadedTile).engineData.metadata = null;
-        this.decorationBytes.set(event.tile, geometryBytes(event.scene) - before);
-        // Public in the loader but missing from its type declarations.
-        (tiles as unknown as { recalculateBytesUsed(tile: object): void }).recalculateBytesUsed(
-          event.tile,
-        );
-        releaseAfterUpload(event.scene);
-      });
-      tiles.addEventListener('dispose-model', (event) => this.onDisposeModel(event.scene));
-      tiles.addEventListener('load-error', (event) => {
-        if (event.tile === null) this.failedRoots.add(tiles);
-        // A failed child can unblock its siblings even while the camera is stationary.
-        else tiles.dispatchEvent({ type: 'needs-update' });
-      });
-      tiles.addEventListener('tile-visibility-change', (event) => {
-        this.visibilityRevision += 1;
-        this.beacons.setVisible(event.scene, event.visible);
-      });
-      this.frame.decompose(tiles.group.position, tiles.group.quaternion, tiles.group.scale);
-      this.group.add(tiles.group);
-      this.tilesets.push(tiles);
+    this.draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(budget.parses);
+    this.photos = photos;
+    for (const url of BUILDING_TILESETS) this.tilesets.push(this.createTileset(url, false, false));
+    for (const url of TEXTURED_TILESETS) {
+      this.texturedIndices.push(this.tilesets.length);
+      this.tilesets.push(this.createTileset(url, false, photos));
     }
+    for (const url of BRIDGE_TILESETS) this.tilesets.push(this.createTileset(url, true, false));
     // Tile selection needs the local transform even before the first render.
     this.group.updateMatrixWorld(true);
     // The cache and queues are shared by every tileset and their defaults are sized for one.
@@ -616,6 +577,78 @@ export class City {
     // With no root yet, update only starts the tileset.json request. Overlap
     // these requests with GPU setup; keep geometry traversal staggered below.
     for (const tiles of this.tilesets) tiles.update();
+  }
+
+  /**
+   * Whether wards with photo textures use them. Switching reloads those wards' tilesets,
+   * since a tile parsed without its atlas has no texture to show.
+   */
+  setPhotos(enabled: boolean): void {
+    if (enabled === this.photos) return;
+    this.photos = enabled;
+    TEXTURED_TILESETS.forEach((url, i) => {
+      const index = this.texturedIndices[i];
+      const old = this.tilesets[index];
+      this.failedRoots.delete(old);
+      this.pendingTraversal.delete(old);
+      old.dispose();
+      const tiles = this.createTileset(url, false, enabled);
+      setCityResolution(tiles, this.camera);
+      if (this.previewCamera) {
+        tiles.setCamera(this.previewCamera);
+        setCityResolution(tiles, this.previewCamera);
+      }
+      this.tilesets[index] = tiles;
+    });
+    this.group.updateMatrixWorld(true);
+    this.traversalDirty.fill(true);
+  }
+
+  /** One streamed tileset, decorated as it loads; `textured` keeps its photo atlases. */
+  private createTileset(url: string, bridge: boolean, textured: boolean): TilesRenderer {
+    const tiles = new TilesRenderer(url);
+    tiles.registerPlugin(new UpdateOnChangePlugin());
+    tiles.addEventListener('needs-update', () => {
+      this.pendingTraversal.add(tiles);
+    });
+    tiles.registerPlugin(
+      new GLTFExtensionsPlugin({
+        dracoLoader: this.draco,
+        plugins: [() => (textured ? shrinkAtlases : skipMaterials)],
+      }),
+    );
+    tiles.errorTarget = ERROR_TARGET;
+    tiles.setCamera(this.camera);
+    // The cache measured the tile before decoration; this plugin reports the difference.
+    tiles.registerPlugin({
+      name: 'DECORATION_BYTES',
+      calculateBytesUsed: (tile: object) => this.decorationBytes.get(tile) ?? 0,
+    });
+    tiles.addEventListener('load-model', (event) => {
+      const before = geometryBytes(event.scene);
+      this.onLoadModel(event.scene, bridge);
+      // The parse result holds the tile file and every parsed property, uncounted by the cache.
+      (event.tile as unknown as LoadedTile).engineData.metadata = null;
+      this.decorationBytes.set(event.tile, geometryBytes(event.scene) - before);
+      // Public in the loader but missing from its type declarations.
+      (tiles as unknown as { recalculateBytesUsed(tile: object): void }).recalculateBytesUsed(
+        event.tile,
+      );
+      releaseAfterUpload(event.scene);
+    });
+    tiles.addEventListener('dispose-model', (event) => this.onDisposeModel(event.scene));
+    tiles.addEventListener('load-error', (event) => {
+      if (event.tile === null) this.failedRoots.add(tiles);
+      // A failed child can unblock its siblings even while the camera is stationary.
+      else tiles.dispatchEvent({ type: 'needs-update' });
+    });
+    tiles.addEventListener('tile-visibility-change', (event) => {
+      this.visibilityRevision += 1;
+      this.beacons.setVisible(event.scene, event.visible);
+    });
+    this.frame.decompose(tiles.group.position, tiles.group.quaternion, tiles.group.scale);
+    this.group.add(tiles.group);
+    return tiles;
   }
 
   /**

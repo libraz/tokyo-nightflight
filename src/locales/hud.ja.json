@@ -38,6 +38,7 @@
     "reset": { "input": "ダブルクリック", "action": "視点を戻す" },
     "hud": { "input": "H", "action": "表示切替" },
     "wireframe": { "input": "W", "action": "ワイヤーフレーム表示" },
+    "photos": { "input": "P", "action": "写真テクスチャ" },
     "pinch": { "input": "ピンチ", "action": "速度" },
     "format": "{{input}} ― {{action}}"
   },

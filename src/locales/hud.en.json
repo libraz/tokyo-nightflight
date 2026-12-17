@@ -38,6 +38,7 @@
     "reset": { "input": "Double-click", "action": "reset view" },
     "hud": { "input": "H", "action": "hide text" },
     "wireframe": { "input": "W", "action": "wireframe rendering" },
+    "photos": { "input": "P", "action": "photo textures" },
     "pinch": { "input": "Pinch", "action": "speed" },
     "format": "{{input}} — {{action}}"
   },

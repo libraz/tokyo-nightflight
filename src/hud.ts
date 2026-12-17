@@ -50,7 +50,7 @@ const AREAS: Area[] = [
 /** Locale keys under `hint`, in the order they are listed; touch has no keys to press. */
 const HINTS = touchFirst ? ['pinch'] : ['look', 'speed', 'pause', 'reset', 'hud'];
 /** Every input the menu's controls tab lists, as locale keys under `hint`. */
-const CONTROLS = ['look', 'reset', 'speed', 'pause', 'time', 'hud', 'wireframe'];
+const CONTROLS = ['look', 'reset', 'speed', 'pause', 'time', 'hud', 'wireframe', 'photos'];
 /** Menu tabs, as locale keys under `menu.tabs`; touch has only its one gesture, listed by the speed. */
 const TABS = touchFirst ? ['flight', 'about'] : ['flight', 'controls', 'about'];
 const REPO_URL = 'https://github.com/libraz/tokyo-nightflight';
@@ -77,6 +77,7 @@ export interface HudActions {
   setDaytime(enabled: boolean): void;
   togglePause(): void;
   setWireframe(enabled: boolean): void;
+  setPhotos(enabled: boolean): void;
   /** Multiplies the flight speed. */
   adjustSpeed(factor: number): void;
 }
@@ -402,6 +403,10 @@ export class Hud {
   private readonly wireframeLabel = element('span', '');
   private readonly wireframeKey = element('kbd', 'hud-kbd');
   private readonly wireframeControl: HTMLElement;
+  private readonly photosCheckbox = document.createElement('input');
+  private readonly photosLabel = element('span', '');
+  private readonly photosKey = element('kbd', 'hud-kbd');
+  private readonly photosControl: HTMLElement;
   private readonly daylightCheckbox = document.createElement('input');
   private readonly daylightLabel = element('span', '');
   private readonly daylightKey = element('kbd', 'hud-kbd');
@@ -440,6 +445,12 @@ export class Hud {
       this.wireframeLabel,
       this.wireframeKey,
       actions.setWireframe,
+    );
+    this.photosControl = toggleControl(
+      this.photosCheckbox,
+      this.photosLabel,
+      this.photosKey,
+      actions.setPhotos,
     );
     this.daylightControl = toggleControl(
       this.daylightCheckbox,
@@ -517,6 +528,11 @@ export class Hud {
   /** Reflects the renderer's wireframe state in the menu checkbox. */
   setWireframe(enabled: boolean): void {
     this.wireframeCheckbox.checked = enabled;
+  }
+
+  /** Reflects whether photo textures are on in the menu checkbox. */
+  setPhotos(enabled: boolean): void {
+    this.photosCheckbox.checked = enabled;
   }
 
   /** The start screen; the action slot holds the start button, then the loading status. */
@@ -623,6 +639,8 @@ export class Hud {
     this.daylightKey.textContent = t('hint.time.input');
     this.wireframeLabel.textContent = t('hint.wireframe.action');
     this.wireframeKey.textContent = t('hint.wireframe.input');
+    this.photosLabel.textContent = t('hint.photos.action');
+    this.photosKey.textContent = t('hint.photos.input');
     this.menuRepo.setAttribute('aria-label', t('menu.source.label'));
     this.menuRepo.title = t('menu.source.label');
     this.speedLabel.textContent = t('menu.speed');
@@ -787,7 +805,11 @@ export class Hud {
         speed,
         section(
           t('menu.views'),
-          list('hud-menu-toggles', [this.daylightControl, this.wireframeControl]),
+          list('hud-menu-toggles', [
+            this.daylightControl,
+            this.wireframeControl,
+            this.photosControl,
+          ]),
         ),
       ];
     }
