@@ -4,7 +4,7 @@
  * `backup/captures/<label>/`.
  *
  *   node scripts/capture.ts --matrix smoke|quick|full [--label <name>] [--against <label>]
- *     [--only <checkpoint,checkpoint>]
+ *     [--only <checkpoint,checkpoint>] [--query <key=value&key=value>]
  *   node scripts/capture.ts --compare <labelA> <labelB>
  *
  * Exit codes: 0 pass, 1 page errors or a failed judgement, 2 software renderer,
@@ -76,10 +76,13 @@ interface Args {
   size?: [number, number];
   /** Checkpoint names the matrix is restricted to. */
   only?: string[];
+  /** Extra page parameters appended to every load, for A/B runs of a URL switch. */
+  query?: string;
 }
 
 /** Desktop viewport in CSS pixels at DPR 1; large enough that frame cost tracks GPU load. */
 let desktopSize: [number, number] = [2560, 1440];
+let extraQuery: string | undefined;
 
 function parseArgs(argv: string[]): Args {
   const value = (flag: string) => {
@@ -94,6 +97,7 @@ function parseArgs(argv: string[]): Args {
   const only = value('--only');
   return {
     only: only === undefined ? undefined : only.split(',').filter(Boolean),
+    query: value('--query'),
     size: size ? [Number(size[1]), Number(size[2])] : undefined,
     matrix,
     label: value('--label') ?? matrix,
@@ -169,6 +173,12 @@ function stopChildren(): void {
 }
 
 async function startVite(): Promise<void> {
+  // Another server on the port would answer for ours, with its own sources and dependency cache.
+  const occupied = await fetch(ORIGIN).then(
+    () => true,
+    () => false,
+  );
+  if (occupied) throw new Error(`${ORIGIN} is already serving; stop that server first`);
   const vite = spawn(
     join(ROOT, 'node_modules', '.bin', 'vite'),
     ['--port', String(PORT), '--strictPort'],
@@ -232,6 +242,7 @@ function loadUrl(load: Load): string {
   const query = [`probe`, `paused`, `at=${load.checkpoint.at}`];
   if (load.time === 'day') query.push('time=day');
   if (load.profile === 'mobile') query.push('quality=low');
+  if (extraQuery) query.push(extraQuery);
   return `${ORIGIN}/?${query.join('&')}`;
 }
 
@@ -518,6 +529,7 @@ async function compare([a, b]: [string, string]): Promise<number> {
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   if (args.size) desktopSize = args.size;
+  extraQuery = args.query;
   if (args.compare) return compare(args.compare);
   return capture(args);
 }
